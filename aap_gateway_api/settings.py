@@ -4,6 +4,8 @@ from ansible_base.lib.dynamic_config import export, factory, load_envvars, load_
 
 from .settings_utils import (
     _GATEWAY_ETC_DIRECTORY,
+    DYNACONF_VALIDATORS,
+    apply_grpc_database_options,
     load_custom_envvars,
     load_grpc_settings,
     load_healthcheck_settings,
@@ -16,6 +18,7 @@ DYNACONF = factory(
     "GATEWAY",
     # Options passed directly to dynaconf
     settings_files=["defaults.py", "settings_dev.py"],
+    validators=DYNACONF_VALIDATORS,
 )
 
 # Load settings from the global settings file if specified in the
@@ -29,6 +32,7 @@ load_standard_settings_files(DYNACONF)  # /etc/ansible-automation-platform/*.yam
 
 load_custom_envvars(DYNACONF)  # load custom unprefixed envvars
 load_envvars(DYNACONF)  # load envvars prefixed with GATEWAY_
+apply_grpc_database_options(DYNACONF)  # after every source that can select the database engine
 set_secret_key(DYNACONF)  # set secret key based on secret key file
 load_healthcheck_settings(DYNACONF)  # create healthcheck DB alias from default
 
