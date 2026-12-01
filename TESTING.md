@@ -55,6 +55,8 @@ tox -e py312 -- -k "test_pattern_name" -v
 tox -e py312 -- aap_gateway_api/tests/path/to/test_file.py -v
 ```
 
+> **Note:** Set `GATEWAY_TEST_DIRS=""` when passing an explicit test path to prevent tox from also collecting the default test directory.
+
 #### Run a specific test function:
 ```bash
 tox -e py312 -- -k "test_function_name" -v
