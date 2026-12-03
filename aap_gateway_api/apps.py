@@ -15,6 +15,12 @@ def _initialize_preferences(sender, **kwargs):
     initialize_preferences()
 
 
+def _setup_service_broker(sender, **kwargs):
+    from aap_gateway_api.signals.service_broker import setup_service_broker
+
+    setup_service_broker(**kwargs)
+
+
 def _notify_on_preference_update(sender, section, name, old_value, new_value, **kwargs):
     """
     This signal gets called when a preference is updated. We use it to call the on_update
@@ -42,6 +48,7 @@ class MyAppConfig(AppConfig):
     def ready(self):
         signals.post_migrate.connect(_initialize_preferences, sender=self, weak=False)
         signals.post_migrate.connect(_initialize_data, sender=self, weak=False)
+        signals.post_migrate.connect(_setup_service_broker, sender=self, weak=False)
         preference_updated.connect(_notify_on_preference_update)
 
         from dispatcherd.config import setup as dispatcherd_setup
