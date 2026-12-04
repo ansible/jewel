@@ -54,6 +54,12 @@ class LoggedLoginView(views.LoginView):
         return context
 
     def get(self, request, *args, **kwargs):
+        """Apply DRF-style content negotiation before rendering Django's login view.
+
+        Django's LoginView does not negotiate the response format, while Gateway
+        API endpoints return HTTP 406 when the client does not accept HTML.
+        Preserve that API behavior for the browsable login page.
+        """
         # The django.auth.contrib login form doesn't perform the content
         # negotiation we've come to expect from DRF; add in code to catch
         # situations where Accept != text/html (or */*) and reply with
