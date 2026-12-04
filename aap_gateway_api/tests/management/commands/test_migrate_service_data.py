@@ -170,12 +170,11 @@ def test_single_service_migration(admin_user, capsys, service_api_route_controll
         call_command("migrate_service_data", username=admin_user.username)
 
         captured = capsys.readouterr()
+        processing_lines = [line for line in captured.out.splitlines() if line.startswith("Processing service:")]
         assert "Found 1 services to migrate" in captured.out
-        assert f"Processing service: {service_api_route_controller.api_slug}" in captured.out
+        assert processing_lines == [f"Processing service: {service_api_route_controller.api_slug}"]
         assert "Successful migrations: 1" in captured.out
         assert "Failed migrations: 0" in captured.out
-        assert "hub" not in captured.out
-        assert "eda" not in captured.out
 
 
 @pytest.mark.django_db(transaction=True)
