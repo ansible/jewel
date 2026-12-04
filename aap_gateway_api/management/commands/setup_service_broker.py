@@ -34,7 +34,7 @@ _ROLE_MEMBERSHIP_SQL = (
     "FROM sys.database_role_members DRM "
     "JOIN sys.database_principals DP1 ON DRM.role_principal_id = DP1.principal_id "
     "JOIN sys.database_principals DP2 ON DRM.member_principal_id = DP2.principal_id "
-    f"WHERE DP1.name = '{_DISPATCHERD_RUNTIME_ROLE}' AND DP2.name = %s"
+    "WHERE DP1.name = %s AND DP2.name = %s"
 )
 
 # Only ALTER what is not already set — see _apply_database_settings for why.
@@ -186,7 +186,7 @@ def _grant_dispatcherd_runtime_role(connection) -> None:
         db_principal, is_sysadmin = cursor.fetchone()
     if not is_sysadmin and db_principal != _DBO_PRINCIPAL:
         with connection.cursor() as cursor:
-            cursor.execute(_ROLE_MEMBERSHIP_SQL, [db_principal])
+            cursor.execute(_ROLE_MEMBERSHIP_SQL, [_DISPATCHERD_RUNTIME_ROLE, db_principal])
             if cursor.fetchone() is None:
                 cursor.execute(_ADD_ROLE_MEMBER_SQL.format(role=_DISPATCHERD_RUNTIME_ROLE, member=connection.ops.quote_name(db_principal)))  # NOSONAR
 

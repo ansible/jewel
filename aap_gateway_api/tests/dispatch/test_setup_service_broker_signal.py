@@ -63,12 +63,13 @@ def test_receiver_skips_non_default_alias():
 def test_receiver_propagates_provisioning_errors():
     from aap_gateway_api.signals.service_broker import setup_service_broker
 
+    kwargs = _signal_kwargs()
     with mock.patch(
         "aap_gateway_api.signals.service_broker.provision_service_broker",
         side_effect=RuntimeError("boom"),
     ):
         with pytest.raises(RuntimeError, match="boom"):
-            setup_service_broker(**_signal_kwargs())
+            setup_service_broker(**kwargs)
 
 
 @mock.patch("aap_gateway_api.apps._clear_xds_cache_on_startup")
