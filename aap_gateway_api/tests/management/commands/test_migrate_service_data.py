@@ -144,8 +144,6 @@ def test_single_service_migration(
     admin_user,
     capsys,
     service_api_route_controller,
-    service_api_route_hub,
-    service_api_route_eda,
     patched_resource_client,
     system_user,
 ):
