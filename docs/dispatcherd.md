@@ -14,11 +14,13 @@ Epic: [AAP-59888](https://redhat.atlassian.net/browse/AAP-59888)
 
 <!-- Update this section after each story is completed so the next person gets a quick snapshot. -->
 
-**Last updated**: 2026-05-06
+**Last updated**: 2026-12-02
 
 AAP-65393 (core implementation) is complete and merged. The dispatch module, management commands, settings defaults, app config wiring, logging config, and unit tests are all in place.
 
 AAP-65394 (supervisord config) is code-complete. The dispatcher program block has been added to supervisord.conf and the podman startup config has been updated with gateway status endpoint preferences.
+
+AAP-98732 (SQL Server Service Broker provisioning) is code-complete: a `post_migrate` receiver provisions dispatcherd's Service Broker objects during migrations. See the story section below.
 
 ---
 
@@ -623,6 +625,32 @@ Run window: 2026-05-15 09:00 – 09:47 UTC
 
 ---
 
+### AAP-98732: SQL Server Service Broker provisioning
+
+**Story**: AAP-98732 | **Status**: Complete
+
+On Microsoft SQL Server, dispatcherd uses Service Broker queues (see `aap_gateway_api/dispatch/config.py`). Those objects must exist before dispatcherd starts, and dispatcherd deliberately never provisions itself — so Gateway provisions them from the migration flow.
+
+#### Requirements
+
+| Item | Specification |
+| --- | --- |
+| Receiver | `aap_gateway_api/signals/service_broker.py` — a `post_migrate` receiver connected in `MyAppConfig.ready()`; skips rollback plans, `flush` (signal without a plan) and non-`default` aliases |
+| Failure contract | Same as migrations: a provisioning failure fails `migrate` (the Operator's run-migrations init container / the installer's migrate one-shot) |
+| Provisioning | `provision_service_broker()` in `aap_gateway_api/management/commands/setup_service_broker.py`: no-op on non-Microsoft backends; enables Service Broker and READ_COMMITTED_SNAPSHOT when missing; installs dispatcherd's version-matched objects via `Broker.setup_database()`; adds the runtime database principal to `dispatcherd_runtime` |
+| Grant skip | Principals that already hold every database permission — sysadmin sessions and the `dbo` user (a database owner maps to it) — are not added to `dispatcherd_runtime`; SQL Server refuses to add the special principal `dbo` to a role |
+| Concurrency | Serialized with `sp_getapplock` on `gateway_service_broker_provision` (Exclusive, session-owned, 300 s timeout, taken on the Django connection) — a distinct resource from dispatcherd's internal `dispatcherd_setup` lock, which `Broker.setup_database()` takes on its own connection. A pod waiting on the lock while another pod runs the first-time `ALTER DATABASE` can have its session terminated; its `migrate` fails and self-heals on restart (accepted residual) |
+| Required privileges | The database login that runs migrations needs ownership of, or `db_owner` on, the Gateway database — nothing beyond that. The same login serves the application in both deployment paths, matching the PostgreSQL model where the application user owns its database |
+
+#### Files Created / Modified
+
+- Created: `aap_gateway_api/signals/service_broker.py`
+- Modified: `aap_gateway_api/apps.py` — connects the receiver in `ready()`
+- Modified: `aap_gateway_api/management/commands/setup_service_broker.py` — application lock, grant skip, logger-based messaging (the standalone `setup_service_broker` command remains the admin entry point)
+- Tests: `aap_gateway_api/tests/dispatch/test_setup_service_broker_signal.py` (receiver wiring), `aap_gateway_api/tests/dispatch/test_setup_service_broker_provisioning.py` (lock, provisioning and grant behavior, mock-at-the-boundary), `aap_gateway_api/tests/dispatch/test_setup_service_broker.py` (PostgreSQL no-op and no-import guarantees)
+
+---
+
 ## Known Issues
 
 ### psycopg 3.2.3 did not deliver same-connection notifications (RESOLVED)
@@ -651,3 +679,4 @@ If a future psycopg regression reintroduces this issue, set `"max_connection_idl
 | [AAP-65395](https://redhat.atlassian.net/browse/AAP-65395) | Add dispatcherd health check to ping | Backlog | AAP-65393 |
 | [AAP-65396](https://redhat.atlassian.net/browse/AAP-65396) | Update Gateway container build | Backlog | AAP-65393 |
 | [AAP-65397](https://redhat.atlassian.net/browse/AAP-65397) | Baseline performance test | Backlog | AAP-65396 |
+| AAP-98732 | SQL Server Service Broker provisioning on migrate | Complete | AAP-65393 |
