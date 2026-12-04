@@ -178,9 +178,9 @@ def test_single_service_migration(
         call_command("migrate_service_data", username=admin_user.username)
 
         captured = capsys.readouterr()
-        processing_lines = [line for line in captured.out.splitlines() if line.startswith("Processing service:")]
+        processing_lines = [line for line in captured.out.splitlines() if "Processing service:" in line]
         assert "Found 1 services to migrate" in captured.out
-        assert processing_lines == [f"Processing service: {service_api_route_controller.api_slug}"]
+        assert processing_lines == [f"=== Processing service: {service_api_route_controller.api_slug} (1/1) ==="]
         assert all(service_api_route_hub.api_slug not in line for line in processing_lines)
         assert all(service_api_route_eda.api_slug not in line for line in processing_lines)
         assert "Successful migrations: 1" in captured.out
