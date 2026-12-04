@@ -1,11 +1,10 @@
 """Provision the SQL Server Service Broker objects dispatcherd's sql_server broker needs.
 
 dispatcherd deliberately never provisions itself ("Starting dispatcherd or
-publishing a task never runs setup automatically"), so development, test, and
-CI environments run this command before dispatcherd starts. It is a no-op on
-non-SQL Server backends. A ``post_migrate`` receiver in
-``aap_gateway_api/signals/service_broker.py`` invokes it from the migration
-flow; provisioning failures fail ``migrate`` like a failed migration.
+publishing a task never runs setup automatically"), so its runtime objects
+must be installed before dispatcherd starts. Provisioning is a no-op on
+non-SQL Server backends, and a provisioning failure propagates to the
+caller.
 
 The database login that runs migrations must own the database or hold
 ``db_owner`` on it — the same login serves the long-running application in
