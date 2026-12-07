@@ -1,0 +1,125 @@
+name: Konflux ATF Skip Status
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    branches: [devel]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: konflux-atf-skip-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+env:
+  KONFLUX_CHECK_NAME: "Konflux kflux-prd-rh02 / jewel-atf-tests-pull-request"
+  # Keep this list in sync with the on-path-change annotation in
+  # .tekton/run-atf-tests-pull-request.yaml.
+  RUNTIME_PATHS: |-
+    .tekton/**
+    aap_gateway_api/**
+    .containerignore
+    README.md
+    requirements/requirements.in
+    requirements/requirements_git.txt
+    requirements/requirements_mssql.in
+    requirements/requirements_mssql.txt
+    pyproject.toml
+
+jobs:
+  mark-skip:
+    name: Mark skipped Konflux ATF
+    if: github.repository == 'ansible/jewel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        id: app-token
+        with:
+          app-id: ${{ vars.ANSIBLE_CICD_BOT_ORG_RW_TOKEN_APP_ID }}
+          private-key: ${{ secrets.ANSIBLE_CICD_BOT_ORG_RW_TOKEN_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          KONFLUX_CHECK_NAME: ${{ env.KONFLUX_CHECK_NAME }}
+          RUNTIME_PATHS: ${{ env.RUNTIME_PATHS }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          script: |
+            const prNumber = Number(process.env.PR_NUMBER);
+            const headSha = process.env.PR_HEAD_SHA;
+            const checkName = process.env.KONFLUX_CHECK_NAME;
+            const runtimePaths = process.env.RUNTIME_PATHS
+              .split('\n')
+              .map((path) => path.trim())
+              .filter(Boolean);
+
+            const changedFiles = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+              per_page: 100,
+            });
+            const changedPaths = [
+              ...new Set(
+                changedFiles.flatMap((file) =>
+                  [file.filename, file.previous_filename].filter(Boolean)
+                )
+              ),
+            ];
+            const runtimeChanges = changedPaths.filter((path) =>
+              runtimePaths.some((pattern) => pathMatches(path, pattern))
+            );
+
+            if (runtimeChanges.length > 0) {
+              core.info(
+                `Konflux ATF will run for ${headSha}; ${runtimeChanges.length} runtime file(s) changed.`
+              );
+              return;
+            }
+
+            const checkRuns = await github.paginate(github.rest.checks.listForRef, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: headSha,
+              per_page: 100,
+            });
+            if (checkRuns.some((checkRun) => checkRun.name === checkName)) {
+              core.info(`A ${checkName} check already exists for ${headSha}.`);
+              return;
+            }
+
+            const now = new Date().toISOString();
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: checkName,
+              head_sha: headSha,
+              status: 'completed',
+              conclusion: 'success',
+              started_at: now,
+              completed_at: now,
+              details_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              output: {
+                title: 'Skipped: no ATF runtime changes',
+                summary: 'No changed files match the Konflux ATF runtime path filter.',
+                text: `Runtime paths checked:\n${runtimePaths
+                  .map((path) => `- ${path}`)
+                  .join('\n')}`,
+              },
+            });
+            core.info(`Created successful ${checkName} check for ${headSha}.`);
+
+            function pathMatches(path, pattern) {
+              if (pattern.endsWith('/**')) {
+                const prefix = pattern.slice(0, -3);
+                return path === prefix || path.startsWith(`${prefix}/`);
+              }
+              return path === pattern;
+            }
