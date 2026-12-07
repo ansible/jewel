@@ -140,7 +140,13 @@ def test_migration_error_handling_and_summary(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_single_service_migration(admin_user, capsys, service_api_route_controller, patched_resource_client, system_user):
+def test_single_service_migration(
+    admin_user,
+    capsys,
+    service_api_route_controller,
+    patched_resource_client,
+    system_user,
+):
     """Test migration with only a single service available"""
 
     service_api_route_controller.api_slug = "test-controller-slug"
@@ -170,12 +176,11 @@ def test_single_service_migration(admin_user, capsys, service_api_route_controll
         call_command("migrate_service_data", username=admin_user.username)
 
         captured = capsys.readouterr()
+        processing_lines = [line for line in captured.out.splitlines() if "Processing service:" in line]
         assert "Found 1 services to migrate" in captured.out
-        assert f"Processing service: {service_api_route_controller.api_slug}" in captured.out
+        assert processing_lines == [f"=== Processing service: {service_api_route_controller.api_slug} (1/1) ==="]
         assert "Successful migrations: 1" in captured.out
         assert "Failed migrations: 0" in captured.out
-        assert "hub" not in captured.out
-        assert "eda" not in captured.out
 
 
 @pytest.mark.django_db(transaction=True)
