@@ -1,6 +1,9 @@
 name: Konflux ATF Skip Status
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [devel]
   pull_request_target:
     types: [opened, synchronize, reopened]
     branches: [devel]
@@ -31,7 +34,13 @@ env:
 jobs:
   mark-skip:
     name: Mark skipped Konflux ATF
-    if: github.repository == 'ansible/jewel'
+    if: >-
+      github.repository == 'ansible/jewel' && (
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'pull_request_target' &&
+         github.event.pull_request.head.repo.full_name != github.repository)
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
