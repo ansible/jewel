@@ -255,6 +255,24 @@ def _cors_pattern_tokens(value: str) -> list[tuple[str, int]]:
     return tokens
 
 
+def _cors_close_group(stack: list[dict], repeat: int, value: str) -> Optional[str]:
+    frame = stack.pop() if len(stack) > 1 else stack[-1]
+    nested = max(frame["repeat"], 1) * repeat
+    if nested > CORS_RE2_MAX_REPEAT_COUNT:
+        return f"Nested repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
+    stack[-1]["repeat"] = max(stack[-1]["repeat"], nested)
+    stack[-1]["size"] += max(frame["size"], 1) * repeat
+    return None
+
+
+def _cors_apply_repeat(frame: dict, repeat: int, value: str) -> Optional[str]:
+    if repeat > CORS_RE2_MAX_REPEAT_COUNT:
+        return f"Repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
+    frame["repeat"] = max(frame["repeat"], repeat)
+    frame["size"] += max(repeat - 1, 0)
+    return None
+
+
 def _cors_expansion_error(value: str) -> Optional[str]:
     """Reject repetition that RE2 cannot compile or that Envoy would reject.
 
@@ -269,23 +287,18 @@ def _cors_expansion_error(value: str) -> Optional[str]:
     # largest repeat count applied to anything inside it.
     stack = [{"size": 0, "repeat": 1}]
     for kind, repeat in _cors_pattern_tokens(value):
-        frame = stack[-1]
         if kind == "open":
             stack.append({"size": 0, "repeat": 1})
-        elif kind == "close":
-            frame = stack.pop() if len(stack) > 1 else frame
-            nested = max(frame["repeat"], 1) * repeat
-            if nested > CORS_RE2_MAX_REPEAT_COUNT:
-                return f"Nested repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
-            stack[-1]["repeat"] = max(stack[-1]["repeat"], nested)
-            stack[-1]["size"] += max(frame["size"], 1) * repeat
+            continue
+        if kind == "close":
+            error = _cors_close_group(stack, repeat, value)
         elif kind == "repeat":
-            if repeat > CORS_RE2_MAX_REPEAT_COUNT:
-                return f"Repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
-            frame["repeat"] = max(frame["repeat"], repeat)
-            frame["size"] += max(repeat - 1, 0)
+            error = _cors_apply_repeat(stack[-1], repeat, value)
         else:
-            frame["size"] += 1
+            stack[-1]["size"] += 1
+            error = None
+        if error:
+            return error
 
     if stack[0]["size"] > CORS_RE2_MAX_PROGRAM_SIZE:
         return f"The regular expression expands to more than {CORS_RE2_MAX_PROGRAM_SIZE} RE2 instructions. Got: {value}"
