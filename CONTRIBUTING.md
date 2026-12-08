@@ -138,7 +138,7 @@ make genschema GENSCHEMA_TAG=stable-2.5
 ```
 
 If your change modifies the API surface, also add a changelog fragment under
-`changelogs/fragments/` describing the change. CI warns when a spec change has
+`api_changelog/fragments/` describing the change. CI warns when a spec change has
 no fragment and uploads a skeleton fragment as an artifact that you can fill
 in.
 ### Local SQL Server mode

@@ -11,7 +11,7 @@ on:
       - stable-*
     paths:
       - 'openapi.yaml'
-      - 'changelogs/fragments/**'
+      - 'api_changelog/fragments/**'
 
 permissions:
   contents: read
@@ -22,4 +22,4 @@ jobs:
     uses: ansible/actions/.github/workflows/openapi-changelog-fragment.yml@216419226018c512a37ed606e85b9df6aca50fee
     with:
       spec-paths: "openapi.yaml"
-      fragment-dir: "changelogs/fragments"
+      fragment-dir: "api_changelog/fragments"
