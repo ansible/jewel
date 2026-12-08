@@ -139,6 +139,35 @@ def build_cors_policy() -> Optional[dict]:
         return None
 
 
+def _valid_origin_matchers(origins: list[str]) -> list[dict]:
+    matchers = []
+    for origin in origins:
+        error = check_cors_origin(origin)
+        if error:
+            logger.error("Ignoring invalid CORS origin: %s", error)
+            continue
+        matchers.append(_origin_matcher(origin))
+    return matchers
+
+
+def _valid_regex_matchers(regexes: list[str]) -> list[dict]:
+    matchers = []
+    for regex in regexes:
+        error = check_cors_regex(regex)
+        if error:
+            logger.error("Ignoring invalid CORS origin regex: %s", error)
+            continue
+        matchers.append(_regex_matcher(regex))
+    return matchers
+
+
+def _cap_matchers(matchers: list[dict], limit: int, description: str) -> list[dict]:
+    if len(matchers) <= limit:
+        return matchers
+    logger.warning("CORS %s has %d valid entries; using the first %d", description, len(matchers), limit)
+    return matchers[:limit]
+
+
 def _build_cors_policy() -> Optional[dict]:
     origins = _as_list(_get_effective_setting("CORS_ALLOWED_ORIGINS", []))
     regexes = _as_list(_get_effective_setting("CORS_ALLOWED_ORIGIN_REGEXES", []))
@@ -148,34 +177,8 @@ def _build_cors_policy() -> Optional[dict]:
     if allow_all:
         matchers = [{"exact": "*"}]
     else:
-        origin_matchers = []
-        for origin in origins:
-            error = check_cors_origin(origin)
-            if error:
-                logger.error("Ignoring invalid CORS origin: %s", error)
-                continue
-            origin_matchers.append(_origin_matcher(origin))
-
-        regex_matchers = []
-        for regex in regexes:
-            error = check_cors_regex(regex)
-            if error:
-                logger.error("Ignoring invalid CORS origin regex: %s", error)
-                continue
-            regex_matchers.append(_regex_matcher(regex))
-
-        if len(origin_matchers) > CORS_MAX_ORIGINS:
-            logger.warning("CORS origin list has %d valid entries; using the first %d", len(origin_matchers), CORS_MAX_ORIGINS)
-            origin_matchers = origin_matchers[:CORS_MAX_ORIGINS]
-        if len(regex_matchers) > CORS_MAX_ORIGIN_REGEXES:
-            logger.warning(
-                "CORS origin regex list has %d valid entries; using the first %d",
-                len(regex_matchers),
-                CORS_MAX_ORIGIN_REGEXES,
-            )
-            regex_matchers = regex_matchers[:CORS_MAX_ORIGIN_REGEXES]
-
-        matchers = origin_matchers + regex_matchers
+        matchers = _cap_matchers(_valid_origin_matchers(origins), CORS_MAX_ORIGINS, "origin list")
+        matchers += _cap_matchers(_valid_regex_matchers(regexes), CORS_MAX_ORIGIN_REGEXES, "origin regex list")
 
     if not matchers:
         return None

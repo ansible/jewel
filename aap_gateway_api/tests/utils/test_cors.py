@@ -1,11 +1,20 @@
 import logging
 
 import pytest
+from ansible_base.lib.utils.settings import SettingNotSetException
 from django.core.cache import cache
 from django.test import override_settings
 
-from aap_gateway_api.utils.cors import build_cors_policy, invalidate_cors_xds_cache
-from aap_gateway_api.utils.requests import check_cors_origin, check_cors_regex
+from aap_gateway_api.utils.cors import (
+    _as_bool,
+    _as_list,
+    _get_effective_setting,
+    _origin_matcher,
+    _wildcard_origin_to_regex,
+    build_cors_policy,
+    invalidate_cors_xds_cache,
+)
+from aap_gateway_api.utils.requests import check_cors_origin, check_cors_regex, check_csrf_origin
 from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_LDS
 
 CORS_PREFERENCE_NAMES = (
@@ -84,6 +93,12 @@ def test_check_cors_origin(origin, expected_error):
         (r"[a{1001}]", None),
         (r"(a|b){1000}", None),
         ("x" * 1025, "characters or fewer"),
+        (r"(a)*", None),
+        ("a*+", "Possessive quantifiers are not supported"),
+        ("a{1,2}+", "Possessive quantifiers are not supported"),
+        (123, "Expected string type"),
+        ("a\tb", "control characters"),
+        ("a{b}", None),
     ],
 )
 def test_check_cors_regex(regex, expected_error):
@@ -231,3 +246,89 @@ def test_invalidate_cors_xds_cache(django_capture_on_commit_callbacks):
         invalidate_cors_xds_cache()
 
     assert cache.get(XDS_CACHE_KEY_LDS) is None
+
+
+def test_build_cors_policy_skips_invalid_regexes(monkeypatch, caplog):
+    # Bypass preference validation so the policy builder sees the raw value.
+    values = {
+        "CORS_ALLOWED_ORIGINS": [],
+        "CORS_ALLOWED_ORIGIN_REGEXES": ["(", r"^https://regex\.example\.com$"],
+        "CORS_ALLOW_ALL_ORIGINS": False,
+        "CORS_ALLOW_CREDENTIALS": False,
+    }
+    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default: values.get(name, default))
+
+    policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [_safe_regex(r"^(?:^https://regex\.example\.com$).*$")]
+    assert "Ignoring invalid CORS origin regex" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, []),
+        ('["a","b"]', ["a", "b"]),
+        ("not-json", []),
+        ({"a": 1}, []),
+        (b"bytes", []),
+        (["a", 1, "b"], ["a", "b"]),
+    ],
+)
+def test_as_list_normalizes(value, expected):
+    assert _as_list(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (True, True),
+        (False, False),
+        (" TRUE ", True),
+        ("off", False),
+        ("", False),
+        ("maybe", False),
+        (3, True),
+        (0, False),
+    ],
+)
+def test_as_bool_normalizes(value, expected):
+    assert _as_bool(value) is expected
+
+
+def test_get_effective_setting_falls_back_when_missing(monkeypatch):
+    def _raise(name):
+        raise SettingNotSetException()
+
+    monkeypatch.setattr("aap_gateway_api.utils.cors.get_setting", _raise)
+
+    assert _get_effective_setting("CORS_SETTING_WITHOUT_DJANGO_VALUE", ["https://fallback.example.com"]) == ["https://fallback.example.com"]
+
+
+def test_get_effective_setting_falls_back_on_error(monkeypatch, caplog):
+    def _raise(name):
+        raise RuntimeError("preference store unavailable")
+
+    monkeypatch.setattr("aap_gateway_api.utils.cors.get_setting", _raise)
+
+    assert _get_effective_setting("CORS_ALLOWED_ORIGINS", []) == []
+    assert "Unable to read CORS preference" in caplog.text
+
+
+def test_wildcard_origin_to_regex_keeps_explicit_port():
+    assert _wildcard_origin_to_regex("https://*.example.com:8443") == r"^https://(?:[^.]+\.)+example\.com:8443$"
+
+
+def test_origin_matcher_accepts_literal_star():
+    assert _origin_matcher("*") == {"exact": "*"}
+
+
+def test_check_csrf_origin_rejects_unparseable_port():
+    assert "Unable to parse this as a URL" in check_csrf_origin("http://[::1")
+
+
+def test_build_cors_policy_dedupes_equivalent_origins():
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://App.Example.com/", "https://app.example.com"]):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"exact": "https://app.example.com"}]

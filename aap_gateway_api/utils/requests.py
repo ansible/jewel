@@ -203,6 +203,58 @@ def _cors_repeat_count(match: re.Match) -> int:
     return int(upper) if upper else int(match.group(1))
 
 
+def _cors_class_end(value: str, index: int) -> int:
+    """Return the index just past a character class that starts at index."""
+    index += 1
+    length = len(value)
+    while index < length and value[index] != "]":
+        index += 2 if value[index] == "\\" else 1
+    return index + 1
+
+
+def _cors_group_repeat(value: str, index: int) -> tuple[int, int]:
+    """Return the repeat count and next index after a closing parenthesis."""
+    match = _CORS_REPETITION_RE.match(value, index)
+    if match:
+        return _cors_repeat_count(match), match.end()
+    if index < len(value) and value[index] in "*+?":
+        return 1, index + 1
+    return 1, index
+
+
+def _cors_pattern_tokens(value: str) -> list[tuple[str, int]]:
+    """Split a pattern into atoms, groups, and repetition counts."""
+    tokens = []
+    index = 0
+    length = len(value)
+    while index < length:
+        char = value[index]
+        if char == "\\":
+            tokens.append(("atom", 1))
+            index += 2
+        elif char == "[":
+            index = _cors_class_end(value, index)
+            tokens.append(("atom", 1))
+        elif char == "(":
+            tokens.append(("open", 1))
+            index += 1
+        elif char == ")":
+            repeat, index = _cors_group_repeat(value, index + 1)
+            tokens.append(("close", repeat))
+        elif char == "{":
+            match = _CORS_REPETITION_RE.match(value, index)
+            if match:
+                tokens.append(("repeat", _cors_repeat_count(match)))
+                index = match.end()
+            else:
+                tokens.append(("atom", 1))
+                index += 1
+        else:
+            tokens.append(("atom", 1))
+            index += 1
+    return tokens
+
+
 def _cors_expansion_error(value: str) -> Optional[str]:
     """Reject repetition that RE2 cannot compile or that Envoy would reject.
 
@@ -216,55 +268,24 @@ def _cors_expansion_error(value: str) -> Optional[str]:
     # Each frame tracks the estimated instruction count of its body and the
     # largest repeat count applied to anything inside it.
     stack = [{"size": 0, "repeat": 1}]
-    index = 0
-    length = len(value)
-    while index < length:
-        char = value[index]
-        if char == "\\":
-            stack[-1]["size"] += 1
-            index += 2
-            continue
-        if char == "[":
-            index += 1
-            while index < length and value[index] != "]":
-                index += 2 if value[index] == "\\" else 1
-            stack[-1]["size"] += 1
-            index += 1
-            continue
-        if char == "(":
+    for kind, repeat in _cors_pattern_tokens(value):
+        frame = stack[-1]
+        if kind == "open":
             stack.append({"size": 0, "repeat": 1})
-            index += 1
-            continue
-        if char == ")":
-            frame = stack.pop() if len(stack) > 1 else stack[-1]
-            index += 1
-            match = _CORS_REPETITION_RE.match(value, index)
-            if match:
-                repeat = _cors_repeat_count(match)
-                index = match.end()
-            elif index < length and value[index] in "*+?":
-                repeat = 1
-                index += 1
-            else:
-                repeat = 1
+        elif kind == "close":
+            frame = stack.pop() if len(stack) > 1 else frame
             nested = max(frame["repeat"], 1) * repeat
             if nested > CORS_RE2_MAX_REPEAT_COUNT:
                 return f"Nested repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
             stack[-1]["repeat"] = max(stack[-1]["repeat"], nested)
             stack[-1]["size"] += max(frame["size"], 1) * repeat
-            continue
-        if char == "{":
-            match = _CORS_REPETITION_RE.match(value, index)
-            if match:
-                repeat = _cors_repeat_count(match)
-                if repeat > CORS_RE2_MAX_REPEAT_COUNT:
-                    return f"Repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
-                stack[-1]["repeat"] = max(stack[-1]["repeat"], repeat)
-                stack[-1]["size"] += max(repeat - 1, 0)
-                index = match.end()
-                continue
-        stack[-1]["size"] += 1
-        index += 1
+        elif kind == "repeat":
+            if repeat > CORS_RE2_MAX_REPEAT_COUNT:
+                return f"Repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
+            frame["repeat"] = max(frame["repeat"], repeat)
+            frame["size"] += max(repeat - 1, 0)
+        else:
+            frame["size"] += 1
 
     if stack[0]["size"] > CORS_RE2_MAX_PROGRAM_SIZE:
         return f"The regular expression expands to more than {CORS_RE2_MAX_PROGRAM_SIZE} RE2 instructions. Got: {value}"
