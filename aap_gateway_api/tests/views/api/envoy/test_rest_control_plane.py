@@ -17,6 +17,7 @@ from google.protobuf.json_format import ParseDict
 from aap_gateway_api.common.envoy import CORS_FILTER
 from aap_gateway_api.models import Route
 from aap_gateway_api.models.ca_certificate import CACertificate
+from aap_gateway_api.utils.cors import build_cors_policy
 from aap_gateway_api.utils.xds_configs import SDS_SECRET_CONFIG_NAME
 from aap_gateway_api.views.api.envoy.rest_control_plane import (
     XDS_CACHE_KEY_CDS,
@@ -24,6 +25,7 @@ from aap_gateway_api.views.api.envoy.rest_control_plane import (
     XDS_CACHE_KEY_SDS,
     SecretDiscoverServiceView,
     XDSView,
+    _cors_policy_fingerprint,
     _sanitize_for_log,
 )
 
@@ -59,6 +61,46 @@ def test_lds_cache_hit_returns_cached_response(unauthenticated_api_client, full_
     second = unauthenticated_api_client.post(url, data={})
     assert second.status_code == 200
     assert second.data == first.data
+
+
+def _lds_cors_origin(response):
+    resource = dict(response.data["resources"][0])
+    resource.pop("@type", None)
+    listener = Listener()
+    ParseDict(resource, listener, descriptor_pool=symbol_database.Default().pool)
+    http_connection_manager = http_connection_manager_pb2.HttpConnectionManager()
+    listener.filter_chains[0].filters[0].typed_config.Unpack(http_connection_manager)
+    cors_config = http_connection_manager.route_config.virtual_hosts[0].typed_per_filter_config[CORS_FILTER]
+    cors_policy = cors_pb2.CorsPolicy()
+    cors_config.Unpack(cors_policy)
+    return cors_policy.allow_origin_string_match[0].exact
+
+
+@pytest.mark.django_db
+def test_lds_cache_rebuilds_when_cors_policy_changes(unauthenticated_api_client, full_service_hierarchy_controller):
+    """A cached listener is rebuilt when the CORS settings no longer match it.
+
+    xDS cache entries never expire, so a settings-file or operator
+    extra_settings change followed by a restart must still take effect even
+    when the old entry survived the restart.
+    """
+    from django.core.cache import cache
+
+    cache.delete(XDS_CACHE_KEY_LDS)
+    url = reverse("lds")
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://first.example.com"]):
+        first = unauthenticated_api_client.post(url, data={})
+        assert first.status_code == 200
+        assert _lds_cors_origin(first) == "https://first.example.com"
+        cached = cache.get(XDS_CACHE_KEY_LDS)
+        assert cached["fingerprint"] == _cors_policy_fingerprint(build_cors_policy())
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://second.example.com"]):
+        second = unauthenticated_api_client.post(url, data={})
+
+    assert second.status_code == 200
+    assert _lds_cors_origin(second) == "https://second.example.com"
 
 
 @pytest.mark.django_db
@@ -339,7 +381,8 @@ def test_lds_bootstrap_recovery_path(unauthenticated_api_client, full_service_hi
     # Cache should now be populated
     cached = cache.get(XDS_CACHE_KEY_LDS)
     assert cached is not None
-    assert cached == populated_response.data
+    assert cached["fingerprint"] == _cors_policy_fingerprint(build_cors_policy())
+    assert cached["data"] == populated_response.data
 
 
 @pytest.mark.parametrize(

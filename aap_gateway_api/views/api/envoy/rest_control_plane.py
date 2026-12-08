@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 import re
 from urllib.parse import urlsplit
@@ -76,6 +78,18 @@ _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 def invalidate_xds_cache(*keys):
     """Delete one or more xDS cache keys."""
     cache.delete_many(keys)
+
+
+def _cors_policy_fingerprint(cors_policy):
+    """Return a stable fingerprint for the CORS policy in a cached listener.
+
+    xDS cache entries live in Redis with no expiry, and a rolling restart can
+    let the outgoing pod repopulate an entry after the new pod clears it. A
+    settings-file or operator ``extra_settings`` change must still take effect,
+    so the cached listener records the policy it was built with and is rebuilt
+    when the current policy no longer matches.
+    """
+    return hashlib.sha256(json.dumps(cors_policy, sort_keys=True).encode()).hexdigest()
 
 
 def _request_path_was_percent_encoded(request):
@@ -198,9 +212,12 @@ class ListenerDiscoverServiceView(XDSView):
     permission_classes = []
 
     def post(self, request, format=None):
+        cors_policy = build_cors_policy()
+        cors_fingerprint = _cors_policy_fingerprint(cors_policy)
+
         cached = cache.get(XDS_CACHE_KEY_LDS)
-        if cached is not None:
-            return Response(cached)
+        if isinstance(cached, dict) and cached.get("fingerprint") == cors_fingerprint:
+            return Response(cached["data"])
 
         ports = self.get_qs(request, HTTPPort, "envoy_listener_name").prefetch_related(
             Prefetch('routes', queryset=Route.objects.select_related('service_cluster__service_type').order_by('order')),
@@ -214,13 +231,12 @@ class ListenerDiscoverServiceView(XDSView):
             if gw_route:
                 gw_cluster_name = gw_route.envoy_cluster_name
 
-        cors_policy = build_cors_policy()
         listeners = [x.get_xds_listener_config(gateway_cluster_name=gw_cluster_name, cors_policy=cors_policy) for x in ports]
 
         response_data = self.get_xds_response(Listener, listeners)
         # Only cache if we have resources; empty responses during bootstrap should not be cached
         if listeners:
-            cache.set(XDS_CACHE_KEY_LDS, response_data)
+            cache.set(XDS_CACHE_KEY_LDS, {"fingerprint": cors_fingerprint, "data": response_data})
         return Response(response_data)
 
 

@@ -8,6 +8,31 @@ from aap_gateway_api.utils.cors import build_cors_policy, invalidate_cors_xds_ca
 from aap_gateway_api.utils.requests import check_cors_origin, check_cors_regex
 from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_LDS
 
+CORS_PREFERENCE_NAMES = (
+    "CORS_ALLOWED_ORIGINS",
+    "CORS_ALLOWED_ORIGIN_REGEXES",
+    "CORS_ALLOW_ALL_ORIGINS",
+    "CORS_ALLOW_CREDENTIALS",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clear_cors_preference_cache():
+    """Drop cached preference values other tests may have left behind.
+
+    build_cors_policy() reads the dynamic preference value, which is cached in
+    the shared cache backend. Another test can leave, for example,
+    CORS_ALLOW_ALL_ORIGINS=True cached even though its database row was rolled
+    back, so clear these entries around every test in this module.
+    """
+    from aap_gateway_api.preferences import gateway_preference_registry
+
+    manager = gateway_preference_registry.manager()
+    cache_keys = [manager.get_cache_key("configuration", name) for name in CORS_PREFERENCE_NAMES]
+    cache.delete_many(cache_keys)
+    yield
+    cache.delete_many(cache_keys)
+
 
 def _safe_regex(pattern):
     return {"safe_regex": {"regex": pattern, "google_re2": {"max_program_size": 10000}}}

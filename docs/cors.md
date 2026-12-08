@@ -82,8 +82,11 @@ applies the new policy on its next xDS poll. The proxy configuration in this
 repository sets that poll interval to 60 seconds, so allow up to a minute for a
 change to take effect.
 
-Changes made through operator `extra_settings` or a settings file follow the
-existing operator or service restart behavior.
+Changes made through operator `extra_settings` or a settings file require a
+Gateway restart, as with other settings-file changes. The gateway stores the
+active CORS policy with its cached Envoy listener configuration and rebuilds
+the listener when the policy changes, so the new policy is served on Envoy's
+next xDS poll after the restart.
 
 ## Security notes
 
