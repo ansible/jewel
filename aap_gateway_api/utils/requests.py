@@ -141,6 +141,8 @@ def check_csrf_origin(value: str) -> Optional[str]:
 CORS_REGEX_MAX_LENGTH = 1024
 CORS_MAX_ORIGINS = 100
 CORS_MAX_ORIGIN_REGEXES = 50
+CORS_RE2_MAX_PROGRAM_SIZE = 10000
+CORS_RE2_MAX_REPEAT_COUNT = 1000
 
 # Envoy uses RE2 for its CORS origin matchers. Python's re module accepts a
 # few constructs that RE2 does not, so reject them before a value can reach
@@ -160,9 +162,9 @@ _CORS_UNSUPPORTED_REGEX_PATTERNS = (
     ("\\K", "\\K is not supported"),
     ("\\Z", "\\Z is not supported; use $ instead"),
 )
-_CORS_BACKREFERENCE_RE = re.compile(r"\\[1-9]")
-_CORS_POSSESSIVE_QUANTIFIER_RE = re.compile(r"(?:\*|\+|\?|\{\d+(?:,\d*)?\})\+")
-_CORS_UNSUPPORTED_INLINE_FLAGS_RE = re.compile(r"\(\?[aiLmsux-]*[xaLu]")
+_CORS_BACKREFERENCE_RE = re.compile(r"(\\+)([1-9])")
+_CORS_REPETITION_RE = re.compile(r"\{(\d+)(?:,(\d*))?\}")
+_CORS_UNSUPPORTED_INLINE_FLAGS_RE = re.compile(r"\(\?[aiLmsux-]*[xaLuU]")
 
 
 def check_cors_origin(value: str) -> Optional[str]:
@@ -186,6 +188,108 @@ def check_cors_origin(value: str) -> Optional[str]:
     return None
 
 
+def _is_escaped(value: str, index: int) -> bool:
+    """Return True when the character at index is escaped by a backslash."""
+    backslashes = 0
+    index -= 1
+    while index >= 0 and value[index] == "\\":
+        backslashes += 1
+        index -= 1
+    return backslashes % 2 == 1
+
+
+def _cors_repeat_count(match: re.Match) -> int:
+    upper = match.group(2)
+    return int(upper) if upper else int(match.group(1))
+
+
+def _cors_expansion_error(value: str) -> Optional[str]:
+    """Reject repetition that RE2 cannot compile or that Envoy would reject.
+
+    RE2 unrolls counted repetition, so repeating a group multiplies the size
+    of everything inside it. Envoy rejects a matcher whose compiled RE2
+    program exceeds google_re2.max_program_size, which fails the whole
+    listener update, so estimate the compiled size here and keep it under the
+    same limit used in the matcher. RE2 also rejects a repeat count above
+    1000, including counts multiplied through nesting.
+    """
+    # Each frame tracks the estimated instruction count of its body and the
+    # largest repeat count applied to anything inside it.
+    stack = [{"size": 0, "repeat": 1}]
+    index = 0
+    length = len(value)
+    while index < length:
+        char = value[index]
+        if char == "\\":
+            stack[-1]["size"] += 1
+            index += 2
+            continue
+        if char == "[":
+            index += 1
+            while index < length and value[index] != "]":
+                index += 2 if value[index] == "\\" else 1
+            stack[-1]["size"] += 1
+            index += 1
+            continue
+        if char == "(":
+            stack.append({"size": 0, "repeat": 1})
+            index += 1
+            continue
+        if char == ")":
+            frame = stack.pop() if len(stack) > 1 else stack[-1]
+            index += 1
+            match = _CORS_REPETITION_RE.match(value, index)
+            if match:
+                repeat = _cors_repeat_count(match)
+                index = match.end()
+            elif index < length and value[index] in "*+?":
+                repeat = 1
+                index += 1
+            else:
+                repeat = 1
+            nested = max(frame["repeat"], 1) * repeat
+            if nested > CORS_RE2_MAX_REPEAT_COUNT:
+                return f"Nested repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
+            stack[-1]["repeat"] = max(stack[-1]["repeat"], nested)
+            stack[-1]["size"] += max(frame["size"], 1) * repeat
+            continue
+        if char == "{":
+            match = _CORS_REPETITION_RE.match(value, index)
+            if match:
+                repeat = _cors_repeat_count(match)
+                if repeat > CORS_RE2_MAX_REPEAT_COUNT:
+                    return f"Repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
+                stack[-1]["repeat"] = max(stack[-1]["repeat"], repeat)
+                stack[-1]["size"] += max(repeat - 1, 0)
+                index = match.end()
+                continue
+        stack[-1]["size"] += 1
+        index += 1
+
+    if stack[0]["size"] > CORS_RE2_MAX_PROGRAM_SIZE:
+        return f"The regular expression expands to more than {CORS_RE2_MAX_PROGRAM_SIZE} RE2 instructions. Got: {value}"
+    return None
+
+
+def _cors_backreference_error(value: str) -> Optional[str]:
+    for match in _CORS_BACKREFERENCE_RE.finditer(value):
+        if len(match.group(1)) % 2 == 1:
+            return f"Backreferences are not supported in CORS regular expressions. Got: {value}"
+    return None
+
+
+def _has_unescaped_possessive_quantifier(value: str) -> bool:
+    for index in range(1, len(value)):
+        if value[index] == "+" and value[index - 1] in "*+?" and not _is_escaped(value, index - 1):
+            return True
+
+    for match in re.finditer(r"\{[^{}]+\}\+", value):
+        if not _is_escaped(value, match.start()):
+            return True
+
+    return False
+
+
 def check_cors_regex(value: str) -> Optional[str]:
     """Validate a CORS origin regex that Envoy's RE2 matcher can compile."""
     if not isinstance(value, str):
@@ -205,12 +309,17 @@ def check_cors_regex(value: str) -> Optional[str]:
             return f"Unsupported regular expression construct: {reason}. Got: {value}"
 
     if _CORS_UNSUPPORTED_INLINE_FLAGS_RE.search(value):
-        return f"Unsupported inline regular expression flags; supported flags are i, m, s, and U. Got: {value}"
+        return f"Unsupported inline regular expression flags; supported flags are i, m, and s. Got: {value}"
 
-    if _CORS_BACKREFERENCE_RE.search(value):
-        return f"Backreferences are not supported in CORS regular expressions. Got: {value}"
+    expansion_error = _cors_expansion_error(value)
+    if expansion_error:
+        return expansion_error
 
-    if _CORS_POSSESSIVE_QUANTIFIER_RE.search(value):
+    backreference_error = _cors_backreference_error(value)
+    if backreference_error:
+        return backreference_error
+
+    if _has_unescaped_possessive_quantifier(value):
         return f"Possessive quantifiers are not supported in CORS regular expressions. Got: {value}"
 
     try:

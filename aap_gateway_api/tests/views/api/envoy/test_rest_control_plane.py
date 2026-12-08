@@ -191,6 +191,15 @@ def test_lds_includes_cors_policy(unauthenticated_api_client, full_service_hiera
     assert cors_policy.allow_origin_string_match[0].exact == "https://app.example.com"
     response_headers = http_connection_manager.route_config.virtual_hosts[0].response_headers_to_add
     assert any(header.header.key == "vary" and header.header.value == "Origin" for header in response_headers)
+    assert sorted(http_connection_manager.route_config.virtual_hosts[0].response_headers_to_remove) == [
+        "access-control-allow-credentials",
+        "access-control-allow-headers",
+        "access-control-allow-methods",
+        "access-control-allow-origin",
+        "access-control-allow-private-network",
+        "access-control-expose-headers",
+        "access-control-max-age",
+    ]
 
 
 @pytest.mark.django_db
@@ -207,6 +216,7 @@ def test_lds_survives_invalid_cors_regex_setting(unauthenticated_api_client, ful
     http_connection_manager = http_connection_manager_pb2.HttpConnectionManager()
     listener.filter_chains[0].filters[0].typed_config.Unpack(http_connection_manager)
     assert all(http_filter.name != CORS_FILTER for http_filter in http_connection_manager.http_filters)
+    assert not http_connection_manager.route_config.virtual_hosts[0].response_headers_to_remove
 
 
 @pytest.mark.django_db

@@ -104,6 +104,19 @@ class TestCORSPreferences:
         stored = Preference.objects.get(section=self.section, name="CORS_ALLOWED_ORIGINS")
         assert json.loads(stored.raw_value) == ["https://pref.example.com"]
 
+    def test_cors_list_preference_preserves_order(self, admin_api_client, preference_manager):
+        from django.core.cache import cache
+
+        cache.delete(gateway_preference_registry.manager().get_cache_key(self.section, "CORS_ALLOWED_ORIGINS"))
+        url = get_relative_url("setting-section-list", kwargs={"category_slug": self.section})
+        origins = ["https://z.example.com", "https://a.example.com"]
+
+        response = admin_api_client.put(url, {"CORS_ALLOWED_ORIGINS": origins}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        stored = Preference.objects.get(section=self.section, name="CORS_ALLOWED_ORIGINS")
+        assert json.loads(stored.raw_value) == origins
+
     def test_cors_boolean_settings_override_ui_value(self, admin_api_client, preference_manager):
         url = get_relative_url("setting-section-list", kwargs={"category_slug": self.section})
 

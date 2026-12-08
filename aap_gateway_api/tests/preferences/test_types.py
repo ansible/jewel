@@ -268,7 +268,7 @@ def test_cors_origins_merge_with_django_settings(register_preference, preference
         ([r"^https://settings\.example\.com$"], [r"^https://pref\.example\.com$"], None),
         ([], ["("], "Invalid regular expression"),
         ([], ["(?=https://app.example.com)"], "lookahead assertions are not supported"),
-        ([], [r"^https://(app)\.example\.com$\\1"], "Backreferences are not supported"),
+        ([], [r"^https://(app)\.example\.com$\1"], "Backreferences are not supported"),
         ([], "https://app.example.com", "Must be a list of valid regular expressions"),
     ],
 )

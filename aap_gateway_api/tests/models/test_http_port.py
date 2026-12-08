@@ -190,6 +190,15 @@ class TestHTTPPortGetXdsListenerConfig:
         assert filter_names.index(CORS_FILTER) < filter_names.index('envoy.filters.http.ext_authz')
         virtual_host = http_connection_manager['route_config']['virtual_hosts'][0]
         assert virtual_host['typed_per_filter_config'][CORS_FILTER] == {'@type': CORS_POLICY_TYPE, **cors_policy}
+        assert sorted(virtual_host['response_headers_to_remove']) == [
+            'access-control-allow-credentials',
+            'access-control-allow-headers',
+            'access-control-allow-methods',
+            'access-control-allow-origin',
+            'access-control-allow-private-network',
+            'access-control-expose-headers',
+            'access-control-max-age',
+        ]
         assert virtual_host['response_headers_to_add'] == [
             {'header': {'key': 'vary', 'value': 'Origin'}, 'append_action': 'APPEND_IF_EXISTS_OR_ADD'},
         ]
@@ -207,4 +216,5 @@ class TestHTTPPortGetXdsListenerConfig:
 
         assert CORS_FILTER not in filter_names
         assert 'typed_per_filter_config' not in virtual_host
+        assert 'response_headers_to_remove' not in virtual_host
         assert 'response_headers_to_add' not in virtual_host

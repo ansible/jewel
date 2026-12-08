@@ -68,8 +68,8 @@ _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # that Envoy's prefix matching does not catch.
 #
 # Responses are cached and invalidated by model signals (see
-# aap_gateway_api/signals/xds_cache.py) so that the ~5-second Envoy
-# polling interval does not trigger full DB rebuilds every time.
+# aap_gateway_api/signals/xds_cache.py) so that each Envoy xDS poll does not
+# trigger a full DB rebuild.
 # ---------------------------------------------------------------------------
 
 

@@ -400,7 +400,8 @@ register(
     preference_type="CORS_allow_all",
     help_text=_(
         "WARNING: Allows any website to make cross-origin browser requests to this Gateway. Use only for testing or in a "
-        "fully trusted environment. A true value in the CORS_ALLOW_ALL_ORIGINS setting always takes precedence over this preference."
+        "fully trusted environment. Do not combine this with CORS_ALLOW_CREDENTIALS outside a trusted test environment. "
+        "A true value in the CORS_ALLOW_ALL_ORIGINS setting always takes precedence over this preference."
     ),
     encrypted=False,
     label=_('Allow All CORS Origins'),
@@ -415,7 +416,8 @@ register(
     preference_type="CORS_allow_credentials",
     help_text=_(
         "WARNING: Allows browsers to send cookies with cross-origin requests from allowed origins. "
-        "Cookie-based clients also need matching CSRF trusted origins. Leave disabled unless required. "
+        "Do not combine this with CORS_ALLOW_ALL_ORIGINS outside a trusted test environment. "
+        "Session-authenticated cookie clients also need matching CSRF trusted origins. Leave disabled unless required. "
         "A true value in the CORS_ALLOW_CREDENTIALS setting always takes precedence over this preference."
     ),
     encrypted=False,

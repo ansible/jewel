@@ -18,6 +18,16 @@ from aap_gateway_api.common.envoy import (
 
 SDS_SECRET_CONFIG_NAME = "validation_context_sds"
 
+CORS_RESPONSE_HEADERS_TO_REMOVE = [
+    "access-control-allow-origin",
+    "access-control-allow-credentials",
+    "access-control-allow-methods",
+    "access-control-allow-headers",
+    "access-control-expose-headers",
+    "access-control-max-age",
+    "access-control-allow-private-network",
+]
+
 
 def path_rewrite_filter():
     return {
@@ -89,6 +99,10 @@ def network_manager_filter(http_filters=[], routes=[], cors_policy=None):
     }
     if cors_policy:
         virtual_host["typed_per_filter_config"] = {CORS_FILTER: {"@type": CORS_POLICY_TYPE, **cors_policy}}
+        # The gateway policy is authoritative. Strip CORS headers that an
+        # upstream service may have added so a disallowed origin cannot bypass
+        # the gateway policy on a simple, non-preflight request.
+        virtual_host["response_headers_to_remove"] = CORS_RESPONSE_HEADERS_TO_REMOVE
         # Envoy's CORS filter does not add Vary: Origin itself. Add it at the
         # virtual host so intermediate caches keep origin-specific responses
         # separate.

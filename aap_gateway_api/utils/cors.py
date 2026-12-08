@@ -10,7 +10,7 @@ from django.conf import settings
 from django.db import transaction
 
 from aap_gateway_api.utils.preferences import get_setting
-from aap_gateway_api.utils.requests import CORS_MAX_ORIGIN_REGEXES, CORS_MAX_ORIGINS, check_cors_origin, check_cors_regex
+from aap_gateway_api.utils.requests import CORS_MAX_ORIGIN_REGEXES, CORS_MAX_ORIGINS, CORS_RE2_MAX_PROGRAM_SIZE, check_cors_origin, check_cors_regex
 
 logger = logging.getLogger("aap.gateway.utils.cors")
 
@@ -94,8 +94,16 @@ def _origin_matcher(value: str) -> dict:
         # allow-all (CorsFilter::isOriginAllowed checks match("*")).
         return {"exact": "*"}
     if "*" in value:
-        return {"safe_regex": {"regex": _wildcard_origin_to_regex(value)}}
+        return _safe_regex_matcher(_wildcard_origin_to_regex(value))
     return {"exact": _normalize_origin(value)}
+
+
+def _safe_regex_matcher(value: str) -> dict:
+    # Envoy defaults the RE2 error threshold to 100 instructions. The
+    # validator estimates the compiled size and rejects anything above
+    # CORS_RE2_MAX_PROGRAM_SIZE, so raise the matcher limit to the same value
+    # instead of failing valid origin patterns that exceed the default.
+    return {"safe_regex": {"regex": value, "google_re2": {"max_program_size": CORS_RE2_MAX_PROGRAM_SIZE}}}
 
 
 def _regex_matcher(value: str) -> dict:
@@ -103,7 +111,7 @@ def _regex_matcher(value: str) -> dict:
     # same semantics so existing AWX/AAP 2.4 regexes continue to behave the
     # same way. Envoy's StringMatcher is written as an explicit whole-string
     # match so the generated RE2 expression is unambiguous.
-    return {"safe_regex": {"regex": f"^(?:{value}).*$"}}
+    return _safe_regex_matcher(f"^(?:{value}).*$")
 
 
 def _dedupe_matchers(matchers: list[dict]) -> list[dict]:

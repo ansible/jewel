@@ -21355,16 +21355,19 @@ components:
           title: Allow All CORS Origins
           description: 'WARNING: Allows any website to make cross-origin browser requests
             to this Gateway. Use only for testing or in a fully trusted environment.
-            A true value in the CORS_ALLOW_ALL_ORIGINS setting always takes precedence
-            over this preference.'
+            Do not combine this with CORS_ALLOW_CREDENTIALS outside a trusted test
+            environment. A true value in the CORS_ALLOW_ALL_ORIGINS setting always
+            takes precedence over this preference.'
         CORS_ALLOW_CREDENTIALS:
           type: boolean
           default: false
           title: Allow CORS Credentials
           description: 'WARNING: Allows browsers to send cookies with cross-origin
-            requests from allowed origins. Cookie-based clients also need matching
-            CSRF trusted origins. Leave disabled unless required. A true value in
-            the CORS_ALLOW_CREDENTIALS setting always takes precedence over this preference.'
+            requests from allowed origins. Do not combine this with CORS_ALLOW_ALL_ORIGINS
+            outside a trusted test environment. Session-authenticated cookie clients
+            also need matching CSRF trusted origins. Leave disabled unless required.
+            A true value in the CORS_ALLOW_CREDENTIALS setting always takes precedence
+            over this preference.'
         AAP_DEPLOYMENT_TYPE:
           type: string
           readOnly: true

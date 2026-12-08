@@ -58,7 +58,10 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
 
 Patterns must be compatible with Envoy's RE2 engine. Lookarounds,
 backreferences, conditional groups, and possessive quantifiers are rejected
-when the setting is saved.
+when the setting is saved. Repetition counts above 1000, nested repetition
+whose counts multiply above 1000, and patterns that would compile to more than
+10000 RE2 instructions are also rejected, because Envoy would refuse the
+listener update.
 
 Prefer `CORS_ALLOWED_ORIGINS` for exact hosts. Regexes are more flexible, but an
 unanchored pattern can match more origins than intended.
@@ -67,12 +70,17 @@ Default ports (`443` for HTTPS and `80` for HTTP) are normalized away for exact
 origins, matching the way browsers send the `Origin` header. A wildcard origin
 with a non-default port must be written as a regular expression.
 
+A wildcard such as `https://*.example.com` matches subdomains at any depth
+(`https://a.example.com` and `https://a.b.example.com`) but not the bare
+`https://example.com`. Add the bare origin separately if it needs access.
+
 ## Applying changes
 
 Changes made through the gateway settings UI do not require a Gateway or Envoy
 restart. The gateway clears its cached Envoy listener configuration, and Envoy
-applies the new policy on its next xDS poll. The operator polling interval is
-about five seconds. A change might not be visible for one poll interval.
+applies the new policy on its next xDS poll. The proxy configuration in this
+repository sets that poll interval to 60 seconds, so allow up to a minute for a
+change to take effect.
 
 Changes made through operator `extra_settings` or a settings file follow the
 existing operator or service restart behavior.
@@ -82,10 +90,19 @@ existing operator or service restart behavior.
 - CORS controls which browser origins may read responses. It does not replace
   authentication or authorization.
 - Leave CORS disabled unless a browser application needs cross-origin access.
+- When CORS is disabled, the gateway does not add CORS headers and leaves
+  `Access-Control-*` headers returned by proxied services unchanged. When a CORS
+  policy is active, the gateway removes `Access-Control-*` headers from proxied
+  responses and applies the configured policy.
 - Use `CORS_ALLOW_ALL_ORIGINS` only for testing or in a fully trusted
   environment.
-- Cookie-based cross-origin clients need both `CORS_ALLOW_CREDENTIALS = True`
-  and matching entries in `CSRF_TRUSTED_ORIGINS`.
+- Do not enable `CORS_ALLOW_ALL_ORIGINS` and `CORS_ALLOW_CREDENTIALS` together
+  outside a trusted test environment. That combination lets any website make
+  credentialed requests and read the responses.
+- Session-authenticated cookie clients need both
+  `CORS_ALLOW_CREDENTIALS = True` and matching entries in
+  `CSRF_TRUSTED_ORIGINS`. Token- or Basic-authenticated clients do not need
+  CSRF trusted origins.
 - Browser requests made directly to the Django process on port 8000 are outside
   the supported gateway path. Production browser traffic should go through
   Envoy.

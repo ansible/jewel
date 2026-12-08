@@ -17,8 +17,10 @@ def _setting_list(value):
         try:
             value = json.loads(value)
         except ValueError:
+            logger.error("Expected a JSON list for a preference setting, got %r", value)
             return []
     if not isinstance(value, (list, tuple)):
+        logger.error("Expected a list for a preference setting, got %r", value)
         return []
     return list(value)
 
@@ -28,7 +30,13 @@ def _setting_bool(value):
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"", "0", "false", "no", "off"}:
+            return False
+        logger.error("Expected a boolean for a preference setting, got %r", value)
+        return False
     return bool(value)
 
 
@@ -100,7 +108,13 @@ class SettingsMergedListSerializer(JSONSerializer):
     @classmethod
     def to_db(cls, value, **kwargs):
         setting_values = set(_setting_list(getattr(settings, cls.setting_name, [])))
-        save_values = list(set(value).difference(setting_values))
+        save_values = []
+        seen_values = set()
+        for item in value:
+            if item in setting_values or item in seen_values:
+                continue
+            seen_values.add(item)
+            save_values.append(item)
         return super().to_db(save_values, **kwargs)
 
 

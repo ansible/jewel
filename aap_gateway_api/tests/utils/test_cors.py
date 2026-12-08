@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
@@ -5,6 +7,10 @@ from django.test import override_settings
 from aap_gateway_api.utils.cors import build_cors_policy, invalidate_cors_xds_cache
 from aap_gateway_api.utils.requests import check_cors_origin, check_cors_regex
 from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_LDS
+
+
+def _safe_regex(pattern):
+    return {"safe_regex": {"regex": pattern, "google_re2": {"max_program_size": 10000}}}
 
 
 @pytest.mark.parametrize(
@@ -36,13 +42,22 @@ def test_check_cors_origin(origin, expected_error):
     [
         (r"^https://app\.example\.com$", None),
         (r"http://localhost/*", None),
+        (r"\++", None),
+        (r"\\1", None),
         ("", "must not be empty"),
         ("(", "Invalid regular expression"),
         ("(?=https://app.example.com)", "lookahead assertions are not supported"),
         ("(?x)https://app\\.example\\.com", "Unsupported inline regular expression flags"),
         ("(?a)https://app\\.example\\.com", "Unsupported inline regular expression flags"),
+        ("(?U)https://app\\.example\\.com", "Unsupported inline regular expression flags"),
         (r"^(a)?(?(1)b|c)$", "conditional groups are not supported"),
-        (r"^https://(app)\.example\.com$\\1", "Backreferences are not supported"),
+        (r"^https://(app)\.example\.com$\1", "Backreferences are not supported"),
+        ("a{1001}", "Repetition counts above 1000"),
+        ("a{1,1001}", "Repetition counts above 1000"),
+        (r"(a{100}){20}", "Nested repetition counts above 1000"),
+        (r"(abcdefghijklmnopqrst){1000}", "expands to more than 10000"),
+        (r"[a{1001}]", None),
+        (r"(a|b){1000}", None),
         ("x" * 1025, "characters or fewer"),
     ],
 )
@@ -93,7 +108,7 @@ def test_build_cors_policy_wildcard_origin():
     with override_settings(CORS_ALLOWED_ORIGINS=["https://*.Example.com"]):
         policy = build_cors_policy()
 
-    assert policy["allow_origin_string_match"] == [{"safe_regex": {"regex": r"^https://(?:[^.]+\.)+example\.com$"}}]
+    assert policy["allow_origin_string_match"] == [_safe_regex(r"^https://(?:[^.]+\.)+example\.com$")]
 
 
 @pytest.mark.django_db
@@ -101,7 +116,7 @@ def test_build_cors_policy_regex_uses_awx_prefix_semantics():
     with override_settings(CORS_ALLOWED_ORIGIN_REGEXES=[r"http://localhost/*"]):
         policy = build_cors_policy()
 
-    assert policy["allow_origin_string_match"] == [{"safe_regex": {"regex": r"^(?:http://localhost/*).*$"}}]
+    assert policy["allow_origin_string_match"] == [_safe_regex(r"^(?:http://localhost/*).*$")]
 
 
 @pytest.mark.django_db
@@ -146,6 +161,31 @@ def test_build_cors_policy_filters_before_capping(monkeypatch):
     policy = build_cors_policy()
 
     assert policy["allow_origin_string_match"] == [{"exact": "https://valid.example.com"}]
+
+
+def test_build_cors_policy_caps_valid_lists(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="aap.gateway.utils.cors")
+    values = {
+        "CORS_ALLOWED_ORIGINS": [f"https://host{index}.example.com" for index in range(101)],
+        "CORS_ALLOWED_ORIGIN_REGEXES": [rf"^https://regex{index}\.example\.com$" for index in range(51)],
+        "CORS_ALLOW_ALL_ORIGINS": False,
+        "CORS_ALLOW_CREDENTIALS": False,
+    }
+    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default: values.get(name, default))
+
+    policy = build_cors_policy()
+
+    matchers = policy["allow_origin_string_match"]
+    assert len([matcher for matcher in matchers if "exact" in matcher]) == 100
+    assert len([matcher for matcher in matchers if "safe_regex" in matcher]) == 50
+    assert "using the first 100" in caplog.text
+    assert "using the first 50" in caplog.text
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_credentials_without_origins_is_disabled():
+    with override_settings(CORS_ALLOWED_ORIGINS=[], CORS_ALLOWED_ORIGIN_REGEXES=[], CORS_ALLOW_CREDENTIALS=True):
+        assert build_cors_policy() is None
 
 
 def test_build_cors_policy_never_raises(monkeypatch, caplog):
