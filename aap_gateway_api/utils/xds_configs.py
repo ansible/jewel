@@ -2,6 +2,9 @@ from cryptography.hazmat.backends import default_backend
 from django.conf import settings
 
 from aap_gateway_api.common.envoy import (
+    CORS_FILTER,
+    CORS_FILTER_TYPE,
+    CORS_POLICY_TYPE,
     DOWNSTREAM_TLS_CONTEXT,
     EXT_AUTH_FILTER,
     EXT_AUTH_PER_ROUTE,
@@ -47,6 +50,13 @@ def external_auth_filter():
     }
 
 
+def cors_filter():
+    return {
+        "name": CORS_FILTER,
+        "typed_config": {"@type": CORS_FILTER_TYPE},
+    }
+
+
 def http_router_filter():
     return {"name": "envoy.filters.http.router", "typed_config": {"@type": HTTP_ROUTER}}
 
@@ -69,7 +79,23 @@ def redirect_route(path, redirect_path):
     }
 
 
-def network_manager_filter(http_filters=[], routes=[]):
+def network_manager_filter(http_filters=[], routes=[], cors_policy=None):
+    virtual_host = {
+        "name": "local_route",
+        "domains": [
+            "*",
+        ],
+        "routes": routes,
+    }
+    if cors_policy:
+        virtual_host["typed_per_filter_config"] = {CORS_FILTER: {"@type": CORS_POLICY_TYPE, **cors_policy}}
+        # Envoy's CORS filter does not add Vary: Origin itself. Add it at the
+        # virtual host so intermediate caches keep origin-specific responses
+        # separate.
+        virtual_host["response_headers_to_add"] = [
+            {"header": {"key": "vary", "value": "Origin"}, "append_action": "APPEND_IF_EXISTS_OR_ADD"},
+        ]
+
     return {
         "name": "envoy.filters.network.http_connection_manager",
         "typed_config": {
@@ -87,15 +113,7 @@ def network_manager_filter(http_filters=[], routes=[]):
             "http_filters": http_filters,
             "route_config": {
                 "name": "local_route",
-                "virtual_hosts": [
-                    {
-                        "name": "local_route",
-                        "domains": [
-                            "*",
-                        ],
-                        "routes": routes,
-                    }
-                ],
+                "virtual_hosts": [virtual_host],
             },
             "tracing": {
                 "provider": {

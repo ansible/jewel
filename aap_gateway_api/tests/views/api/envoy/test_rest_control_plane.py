@@ -6,9 +6,15 @@ from unittest.mock import patch
 import pytest
 from django.db import connection
 from django.db.utils import NotSupportedError
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.urls import reverse
+from envoy.config.listener.v3.listener_pb2 import Listener
+from envoy.extensions.filters.http.cors.v3 import cors_pb2
+from envoy.extensions.filters.network.http_connection_manager.v3 import http_connection_manager_pb2
+from google.protobuf import symbol_database
+from google.protobuf.json_format import ParseDict
 
+from aap_gateway_api.common.envoy import CORS_FILTER
 from aap_gateway_api.models import Route
 from aap_gateway_api.models.ca_certificate import CACertificate
 from aap_gateway_api.utils.xds_configs import SDS_SECRET_CONFIG_NAME
@@ -162,6 +168,45 @@ def test_lds_empty_response_not_cached_during_bootstrap(unauthenticated_api_clie
     assert first.status_code == 200
     # Cache should be empty since there are no ports
     assert cache.get(XDS_CACHE_KEY_LDS) is None
+
+
+@pytest.mark.django_db
+def test_lds_includes_cors_policy(unauthenticated_api_client, full_service_hierarchy_controller):
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://app.example.com"]):
+        response = unauthenticated_api_client.post(reverse("lds"), data={})
+
+    assert response.status_code == 200
+    resource = dict(response.data["resources"][0])
+    resource.pop("@type", None)
+    listener = Listener()
+    ParseDict(resource, listener, descriptor_pool=symbol_database.Default().pool)
+
+    http_connection_manager = http_connection_manager_pb2.HttpConnectionManager()
+    listener.filter_chains[0].filters[0].typed_config.Unpack(http_connection_manager)
+    assert any(http_filter.name == CORS_FILTER for http_filter in http_connection_manager.http_filters)
+
+    cors_config = http_connection_manager.route_config.virtual_hosts[0].typed_per_filter_config[CORS_FILTER]
+    cors_policy = cors_pb2.CorsPolicy()
+    cors_config.Unpack(cors_policy)
+    assert cors_policy.allow_origin_string_match[0].exact == "https://app.example.com"
+    response_headers = http_connection_manager.route_config.virtual_hosts[0].response_headers_to_add
+    assert any(header.header.key == "vary" and header.header.value == "Origin" for header in response_headers)
+
+
+@pytest.mark.django_db
+def test_lds_survives_invalid_cors_regex_setting(unauthenticated_api_client, full_service_hierarchy_controller):
+    with override_settings(CORS_ALLOWED_ORIGIN_REGEXES=["("]):
+        response = unauthenticated_api_client.post(reverse("lds"), data={})
+
+    assert response.status_code == 200
+    resource = dict(response.data["resources"][0])
+    resource.pop("@type", None)
+    listener = Listener()
+    ParseDict(resource, listener, descriptor_pool=symbol_database.Default().pool)
+
+    http_connection_manager = http_connection_manager_pb2.HttpConnectionManager()
+    listener.filter_chains[0].filters[0].typed_config.Unpack(http_connection_manager)
+    assert all(http_filter.name != CORS_FILTER for http_filter in http_connection_manager.http_filters)
 
 
 @pytest.mark.django_db

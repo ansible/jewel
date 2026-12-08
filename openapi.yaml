@@ -21331,6 +21331,40 @@ components:
           title: CSRF Trusted Origins List
           description: List of CSRF trusted origin URLs. Note, if there are values
             in Djangos CSRF_TRUSTED_ORIGIN, they will always appear in this list.
+        CORS_ALLOWED_ORIGINS:
+          type: array
+          items:
+            type: string
+          default: []
+          description: List of origins allowed to make cross-origin browser requests.
+            Use exact origins such as https://app.example.com, wildcard subdomains
+            such as https://*.example.com, or * to allow all origins. Values in the
+            CORS_ALLOWED_ORIGINS setting always appear in this list.
+        CORS_ALLOWED_ORIGIN_REGEXES:
+          type: array
+          items:
+            type: string
+          default: []
+          description: List of regular expressions matched against the browser Origin
+            header. Patterns use the same prefix matching as django-cors-headers;
+            anchor with ^ and $ for an exact match. Values in the CORS_ALLOWED_ORIGIN_REGEXES
+            setting always appear in this list.
+        CORS_ALLOW_ALL_ORIGINS:
+          type: boolean
+          default: false
+          title: Allow All CORS Origins
+          description: 'WARNING: Allows any website to make cross-origin browser requests
+            to this Gateway. Use only for testing or in a fully trusted environment.
+            A true value in the CORS_ALLOW_ALL_ORIGINS setting always takes precedence
+            over this preference.'
+        CORS_ALLOW_CREDENTIALS:
+          type: boolean
+          default: false
+          title: Allow CORS Credentials
+          description: 'WARNING: Allows browsers to send cookies with cross-origin
+            requests from allowed origins. Cookie-based clients also need matching
+            CSRF trusted origins. Leave disabled unless required. A true value in
+            the CORS_ALLOW_CREDENTIALS setting always takes precedence over this preference.'
         AAP_DEPLOYMENT_TYPE:
           type: string
           readOnly: true

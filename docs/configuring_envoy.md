@@ -339,6 +339,11 @@ flowchart LR
     eda_webhook -- :8000/ --> webhook
 ```
 
+## CORS
+
+Envoy applies the configured CORS policy to every route on each listener. See
+[Configuring CORS](cors.md) for the available settings and deployment examples.
+
 #### Multiple Ports
 
 This is the same example as above, except EDA webhooks are served on a separate port.

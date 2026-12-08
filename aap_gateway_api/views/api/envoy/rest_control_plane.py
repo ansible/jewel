@@ -27,6 +27,7 @@ from aap_gateway_api.models.service_type import DefaultServiceType
 from envoy.extensions.transport_sockets.tls.v3 import tls_pb2  # noqa: F401
 from envoy.extensions.filters.http.router.v3 import router_pb2  # noqa: F401
 from envoy.extensions.filters.http.lua.v3 import lua_pb2  # noqa: F401
+from envoy.extensions.filters.http.cors.v3 import cors_pb2  # noqa: F401
 from envoy.extensions.access_loggers.stream.v3 import stream_pb2  # noqa: F401
 from envoy.extensions.filters.http.ext_authz.v3 import ext_authz_pb2  # noqa: F401
 from envoy.extensions.filters.network.http_connection_manager.v3 import http_connection_manager_pb2  # noqa: F401
@@ -35,6 +36,7 @@ from envoy.service.secret.v3 import sds_pb2, sds_pb2_grpc  # noqa: F401
 from envoy.extensions.transport_sockets.tls.v3.secret_pb2 import Secret
 from aap_gateway_api.models.ca_certificate import CACertificate
 from aap_gateway_api.utils.xds_configs import SDS_SECRET_CONFIG_NAME
+from aap_gateway_api.utils.cors import build_cors_policy
 from drf_spectacular.utils import extend_schema
 
 # isort: on
@@ -212,7 +214,8 @@ class ListenerDiscoverServiceView(XDSView):
             if gw_route:
                 gw_cluster_name = gw_route.envoy_cluster_name
 
-        listeners = [x.get_xds_listener_config(gateway_cluster_name=gw_cluster_name) for x in ports]
+        cors_policy = build_cors_policy()
+        listeners = [x.get_xds_listener_config(gateway_cluster_name=gw_cluster_name, cors_policy=cors_policy) for x in ports]
 
         response_data = self.get_xds_response(Listener, listeners)
         # Only cache if we have resources; empty responses during bootstrap should not be cached

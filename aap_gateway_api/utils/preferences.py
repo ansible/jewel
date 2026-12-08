@@ -16,6 +16,10 @@ from aap_gateway_api.preferences import gateway_preference_registry
 from aap_gateway_api.preferences.serializers import JSONString
 from aap_gateway_api.preferences.types import (
     AbsolutePathOrURLPreference,
+    CORSAllowAllPreference,
+    CORSAllowCredentialsPreference,
+    CORSOriginsPreference,
+    CORSRegexListPreference,
     CSRFListPreference,
     FloatRangePreference,
     IntRangePreference,
@@ -130,6 +134,10 @@ PREFERENCE_TYPE_CLASS_TO_SERIALIZER_FIELD_MAPPING = {
     JSONPreference: serializers.JSONField,
     StringListPreference: JSONListField,
     CSRFListPreference: JSONListField,
+    CORSOriginsPreference: JSONListField,
+    CORSRegexListPreference: JSONListField,
+    CORSAllowAllPreference: serializers.BooleanField,
+    CORSAllowCredentialsPreference: serializers.BooleanField,
 }
 
 # Maps string-based type identifiers to their corresponding preference type classes
@@ -147,6 +155,10 @@ _PREFERENCE_TYPE_NAME_TO_CLASS_MAPPING = {
     "json": JSONPreference,
     "string_list": StringListPreference,
     "CSRF_list": CSRFListPreference,
+    "CORS_origins": CORSOriginsPreference,
+    "CORS_regex_list": CORSRegexListPreference,
+    "CORS_allow_all": CORSAllowAllPreference,
+    "CORS_allow_credentials": CORSAllowCredentialsPreference,
 }
 
 

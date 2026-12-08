@@ -102,6 +102,14 @@ DISPATCHERD_MAX_WORKERS = 4
 CSRF_COOKIE_SECURE = True
 CSRF_TRUSTED_ORIGINS = []
 
+# CORS is enforced by the Envoy listener. These settings provide the
+# defaults and the operator/installer override path; the matching
+# preferences let administrators change them without restarting Gateway.
+CORS_ALLOWED_ORIGINS = []
+CORS_ALLOWED_ORIGIN_REGEXES = []
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_CREDENTIALS = False
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",

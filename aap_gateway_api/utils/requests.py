@@ -1,4 +1,5 @@
 import ipaddress
+import re
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -135,3 +136,86 @@ def check_csrf_origin(value: str) -> Optional[str]:
 
     except Exception as e:
         return f"Unable to parse this as a URL. Got: {value}. Error: {str(e)}"
+
+
+CORS_REGEX_MAX_LENGTH = 1024
+CORS_MAX_ORIGINS = 100
+CORS_MAX_ORIGIN_REGEXES = 50
+
+# Envoy uses RE2 for its CORS origin matchers. Python's re module accepts a
+# few constructs that RE2 does not, so reject them before a value can reach
+# the xDS response and make Envoy reject the listener update.
+_CORS_UNSUPPORTED_REGEX_PATTERNS = (
+    ("(?=", "lookahead assertions are not supported"),
+    ("(?!", "negative lookahead assertions are not supported"),
+    ("(?<=", "lookbehind assertions are not supported"),
+    ("(?<!", "negative lookbehind assertions are not supported"),
+    ("(?>", "atomic groups are not supported"),
+    ("(?#", "inline comments are not supported"),
+    ("(?(", "conditional groups are not supported"),
+    ("(?P=", "named backreferences are not supported"),
+    ("\\N{", "named Unicode escapes are not supported"),
+    ("\\u", "\\u escapes are not supported; use a literal character or a supported escape"),
+    ("\\U", "\\U escapes are not supported; use a literal character or a supported escape"),
+    ("\\K", "\\K is not supported"),
+    ("\\Z", "\\Z is not supported; use $ instead"),
+)
+_CORS_BACKREFERENCE_RE = re.compile(r"\\[1-9]")
+_CORS_POSSESSIVE_QUANTIFIER_RE = re.compile(r"(?:\*|\+|\?|\{\d+(?:,\d*)?\})\+")
+_CORS_UNSUPPORTED_INLINE_FLAGS_RE = re.compile(r"\(\?[aiLmsux-]*[xaLu]")
+
+
+def check_cors_origin(value: str) -> Optional[str]:
+    """Validate an origin that will be used for a CORS allow-list entry."""
+    error = check_csrf_origin(value)
+    if error:
+        return error
+
+    if value == "*":
+        return None
+
+    try:
+        parts = urlparse(value)
+        # Accessing port validates that a supplied port is numeric and in range.
+        parts.port
+        if parts.username or parts.password:
+            return f"The origin must not include user information. Got: {value}"
+    except Exception as e:
+        return f"Unable to parse this as a URL. Got: {value}. Error: {str(e)}"
+
+    return None
+
+
+def check_cors_regex(value: str) -> Optional[str]:
+    """Validate a CORS origin regex that Envoy's RE2 matcher can compile."""
+    if not isinstance(value, str):
+        return f"Unable to parse this as a regular expression. Got: {value}. Error: Expected string type"
+
+    if not value:
+        return "The regular expression must not be empty."
+
+    if len(value) > CORS_REGEX_MAX_LENGTH:
+        return f"The regular expression must be {CORS_REGEX_MAX_LENGTH} characters or fewer."
+
+    if any(ord(character) < 32 for character in value):
+        return "The regular expression must not contain control characters."
+
+    for pattern, reason in _CORS_UNSUPPORTED_REGEX_PATTERNS:
+        if pattern in value:
+            return f"Unsupported regular expression construct: {reason}. Got: {value}"
+
+    if _CORS_UNSUPPORTED_INLINE_FLAGS_RE.search(value):
+        return f"Unsupported inline regular expression flags; supported flags are i, m, s, and U. Got: {value}"
+
+    if _CORS_BACKREFERENCE_RE.search(value):
+        return f"Backreferences are not supported in CORS regular expressions. Got: {value}"
+
+    if _CORS_POSSESSIVE_QUANTIFIER_RE.search(value):
+        return f"Possessive quantifiers are not supported in CORS regular expressions. Got: {value}"
+
+    try:
+        re.compile(value)
+    except re.error as e:
+        return f"Invalid regular expression: {e}. Got: {value}"
+
+    return None

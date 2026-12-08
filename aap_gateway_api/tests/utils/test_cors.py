@@ -1,0 +1,168 @@
+import pytest
+from django.core.cache import cache
+from django.test import override_settings
+
+from aap_gateway_api.utils.cors import build_cors_policy, invalidate_cors_xds_cache
+from aap_gateway_api.utils.requests import check_cors_origin, check_cors_regex
+from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_LDS
+
+
+@pytest.mark.parametrize(
+    "origin,expected_error",
+    [
+        ("https://app.example.com", None),
+        ("https://app.example.com/", None),
+        ("https://*.example.com", None),
+        ("*", None),
+        ("http://localhost:8000", None),
+        ("https://[::1]:8443", None),
+        ("localhost", "The origin must start with either http:// or https://"),
+        ("https://app.example.com/api/", "The origin must include only the scheme and hostname"),
+        ("https://user:pass@app.example.com", "The origin must not include user information"),
+        ("https://app.example.com:not-a-port", "Unable to parse this as a URL"),
+    ],
+)
+def test_check_cors_origin(origin, expected_error):
+    error = check_cors_origin(origin)
+
+    if expected_error is None:
+        assert error is None
+    else:
+        assert expected_error in error
+
+
+@pytest.mark.parametrize(
+    "regex,expected_error",
+    [
+        (r"^https://app\.example\.com$", None),
+        (r"http://localhost/*", None),
+        ("", "must not be empty"),
+        ("(", "Invalid regular expression"),
+        ("(?=https://app.example.com)", "lookahead assertions are not supported"),
+        ("(?x)https://app\\.example\\.com", "Unsupported inline regular expression flags"),
+        ("(?a)https://app\\.example\\.com", "Unsupported inline regular expression flags"),
+        (r"^(a)?(?(1)b|c)$", "conditional groups are not supported"),
+        (r"^https://(app)\.example\.com$\\1", "Backreferences are not supported"),
+        ("x" * 1025, "characters or fewer"),
+    ],
+)
+def test_check_cors_regex(regex, expected_error):
+    error = check_cors_regex(regex)
+
+    if expected_error is None:
+        assert error is None
+    else:
+        assert expected_error in error
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_is_disabled_by_default():
+    with override_settings(CORS_ALLOWED_ORIGINS=[], CORS_ALLOWED_ORIGIN_REGEXES=[], CORS_ALLOW_ALL_ORIGINS=False):
+        assert build_cors_policy() is None
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_exact_origin():
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://App.Example.com/"]):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"exact": "https://app.example.com"}]
+    assert policy["allow_methods"] == "*"
+    assert policy["allow_headers"] == "*"
+    assert policy["forward_not_matching_preflights"] is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "origin,expected",
+    [
+        ("https://App.Example.com:443/", "https://app.example.com"),
+        ("http://App.Example.com:80/", "http://app.example.com"),
+        ("https://App.Example.com:8443/", "https://app.example.com:8443"),
+    ],
+)
+def test_build_cors_policy_normalizes_default_ports(origin, expected):
+    with override_settings(CORS_ALLOWED_ORIGINS=[origin]):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"exact": expected}]
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_wildcard_origin():
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://*.Example.com"]):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"safe_regex": {"regex": r"^https://(?:[^.]+\.)+example\.com$"}}]
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_regex_uses_awx_prefix_semantics():
+    with override_settings(CORS_ALLOWED_ORIGIN_REGEXES=[r"http://localhost/*"]):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"safe_regex": {"regex": r"^(?:http://localhost/*).*$"}}]
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_allow_all_wins_and_sets_credentials():
+    with override_settings(
+        CORS_ALLOWED_ORIGINS=["https://app.example.com"],
+        CORS_ALLOW_ALL_ORIGINS=True,
+        CORS_ALLOW_CREDENTIALS=True,
+    ):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"exact": "*"}]
+    assert policy["allow_credentials"] is True
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_skips_invalid_entries(caplog):
+    with override_settings(CORS_ALLOWED_ORIGINS=["not-an-origin", "https://app.example.com"]):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"exact": "https://app.example.com"}]
+    assert "CORS_ALLOWED_ORIGINS has an invalid value" in caplog.text
+
+
+@pytest.mark.django_db
+def test_build_cors_policy_uses_preference_value(preference_manager):
+    with preference_manager.set("configuration", "CORS_ALLOWED_ORIGINS", ["https://pref.example.com"]):
+        policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"exact": "https://pref.example.com"}]
+
+
+def test_build_cors_policy_filters_before_capping(monkeypatch):
+    values = {
+        "CORS_ALLOWED_ORIGINS": ["not-an-origin"] * 100 + ["https://valid.example.com"],
+        "CORS_ALLOWED_ORIGIN_REGEXES": [],
+        "CORS_ALLOW_ALL_ORIGINS": False,
+        "CORS_ALLOW_CREDENTIALS": False,
+    }
+    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default: values.get(name, default))
+
+    policy = build_cors_policy()
+
+    assert policy["allow_origin_string_match"] == [{"exact": "https://valid.example.com"}]
+
+
+def test_build_cors_policy_never_raises(monkeypatch, caplog):
+    def _raise():
+        raise RuntimeError("unexpected CORS failure")
+
+    monkeypatch.setattr("aap_gateway_api.utils.cors._build_cors_policy", _raise)
+
+    assert build_cors_policy() is None
+    assert "Unable to build the CORS policy" in caplog.text
+
+
+@pytest.mark.django_db
+def test_invalidate_cors_xds_cache(django_capture_on_commit_callbacks):
+    cache.set(XDS_CACHE_KEY_LDS, {"listeners": []})
+
+    with django_capture_on_commit_callbacks(execute=True):
+        invalidate_cors_xds_cache()
+
+    assert cache.get(XDS_CACHE_KEY_LDS) is None
