@@ -206,3 +206,140 @@ def test_absolute_path_or_url_preference(register_preference, preference_manager
     else:
         with preference_manager.set("general", "test_preference", value):
             pass  # Should not raise
+
+
+@pytest.mark.parametrize(
+    "cors_setting,cors_preference_value,exception",
+    [
+        ([], ["https://app.example.com"], None),
+        ([], ["https://*.example.com"], None),
+        ([], ["*"], None),
+        ([], ["http://localhost:8000"], None),
+        (["https://settings.example.com"], ["https://pref.example.com"], None),
+        ([], ["localhost"], "The origin must start with either http:// or https://"),
+        ([], ["https://app.example.com/path"], "The origin must include only the scheme and hostname"),
+        ([], ["https://user:pass@app.example.com"], "The origin must not include user information"),
+        ([], "https://app.example.com", "Must be a list of valid origins"),
+    ],
+)
+def test_cors_allowed_origins_type(register_preference, preference_manager, cors_setting, cors_preference_value, exception):
+    with override_settings(CORS_ALLOWED_ORIGINS=cors_setting):
+        register_preference(
+            section="general",
+            preference_name="test_cors_origins",
+            default=[],
+            required=False,
+            encrypted=False,
+            preference_type="CORS_origins",
+            help_text="This is a test preference",
+        )
+        if exception:
+            with pytest.raises(ValidationError, match=exception):
+                with preference_manager.set("general", "test_cors_origins", cors_preference_value):
+                    pass
+        else:
+            with preference_manager.set("general", "test_cors_origins", cors_preference_value):
+                pass
+
+
+def test_cors_origins_merge_with_django_settings(register_preference, preference_manager):
+    register_preference(
+        section="general",
+        preference_name="test_cors_origins",
+        default=[],
+        required=False,
+        encrypted=False,
+        preference_type="CORS_origins",
+        help_text="This is a test preference",
+    )
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://settings.example.com"]):
+        assert get_setting("test_cors_origins") == ["https://settings.example.com"]
+
+        with preference_manager.set("general", "test_cors_origins", ["https://pref.example.com"]):
+            assert get_setting("test_cors_origins") == ["https://settings.example.com", "https://pref.example.com"]
+
+
+@pytest.mark.parametrize(
+    "cors_setting,cors_preference_value,exception",
+    [
+        ([], [r"^https://app\.example\.com$"], None),
+        ([], [r"http://localhost/*"], None),
+        ([r"^https://settings\.example\.com$"], [r"^https://pref\.example\.com$"], None),
+        ([], ["("], "Invalid regular expression"),
+        ([], ["(?=https://app.example.com)"], "lookahead assertions are not supported"),
+        ([], [r"^https://(app)\.example\.com$\1"], "Backreferences are not supported"),
+        ([], "https://app.example.com", "Must be a list of valid regular expressions"),
+    ],
+)
+def test_cors_allowed_origin_regexes_type(register_preference, preference_manager, cors_setting, cors_preference_value, exception):
+    with override_settings(CORS_ALLOWED_ORIGIN_REGEXES=cors_setting):
+        register_preference(
+            section="general",
+            preference_name="test_cors_regexes",
+            default=[],
+            required=False,
+            encrypted=False,
+            preference_type="CORS_regex_list",
+            help_text="This is a test preference",
+        )
+        if exception:
+            with pytest.raises(ValidationError, match=exception):
+                with preference_manager.set("general", "test_cors_regexes", cors_preference_value):
+                    pass
+        else:
+            with preference_manager.set("general", "test_cors_regexes", cors_preference_value):
+                pass
+
+
+def test_cors_boolean_settings_are_merged(register_preference, preference_manager):
+    register_preference(
+        section="general",
+        preference_name="test_cors_allow_all",
+        default=False,
+        required=False,
+        encrypted=False,
+        preference_type="CORS_allow_all",
+        help_text="This is a test preference",
+    )
+
+    with override_settings(CORS_ALLOW_ALL_ORIGINS=True):
+        assert get_setting("test_cors_allow_all") is True
+
+        with preference_manager.set("general", "test_cors_allow_all", False):
+            # The settings value remains an override when the preference is read.
+            assert get_setting("test_cors_allow_all") is True
+
+
+def test_cors_origins_list_limit(register_preference, preference_manager):
+    register_preference(
+        section="general",
+        preference_name="test_cors_origins_limit",
+        default=[],
+        required=False,
+        encrypted=False,
+        preference_type="CORS_origins",
+        help_text="This is a test preference",
+    )
+    origins = [f"https://host{index}.example.com" for index in range(101)]
+
+    with pytest.raises(ValidationError, match="at most 100 origins"):
+        with preference_manager.set("general", "test_cors_origins_limit", origins):
+            pass
+
+
+def test_cors_regex_list_limit(register_preference, preference_manager):
+    register_preference(
+        section="general",
+        preference_name="test_cors_regex_limit",
+        default=[],
+        required=False,
+        encrypted=False,
+        preference_type="CORS_regex_list",
+        help_text="This is a test preference",
+    )
+    regexes = [rf"^https://host{index}\.example\.com$" for index in range(51)]
+
+    with pytest.raises(ValidationError, match="at most 50 regular expressions"):
+        with preference_manager.set("general", "test_cors_regex_limit", regexes):
+            pass

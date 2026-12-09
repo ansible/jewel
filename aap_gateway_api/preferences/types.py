@@ -11,8 +11,15 @@ from django.utils.translation import gettext as _
 from dynamic_preferences import types
 from rest_framework.fields import ListField
 
-from aap_gateway_api.preferences.serializers import CSRFSerializer, JSONSerializer
-from aap_gateway_api.utils.requests import check_csrf_origin
+from aap_gateway_api.preferences.serializers import (
+    CORSAllowAllSerializer,
+    CORSAllowCredentialsSerializer,
+    CORSOriginsSerializer,
+    CORSRegexSerializer,
+    CSRFSerializer,
+    JSONSerializer,
+)
+from aap_gateway_api.utils.requests import CORS_MAX_ORIGIN_REGEXES, CORS_MAX_ORIGINS, check_cors_origin, check_cors_regex, check_csrf_origin
 
 logger = logging.getLogger("aap.gateway.preference_types")
 
@@ -115,18 +122,25 @@ class StringListPreference(JSONPreference):
                 self._raise_bad_type_validation_error()
 
 
-class CSRFListPreference(StringListPreference):
-    serializer = CSRFSerializer
+class OriginListPreference(StringListPreference):
+    serializer = None
+    validator = staticmethod(check_csrf_origin)
+    max_items = None
+    item_noun = _("origins")
+    _validation_error_bad_type_text = _('Must be a list of valid origins such as: ["https://localhost", "*", "https://*.example.com"]')
 
     def validate(self, value, **kwargs):
         try:
             super().validate(value)
         except ValidationError:
-            raise ValidationError('Must be a list of valid origins such as: ["https://localhost", "*", "https://*.example.com"]')
+            raise ValidationError(self._validation_error_bad_type_text)
+
+        if self.max_items and len(value) > self.max_items:
+            raise ValidationError(_("Must contain at most %(max)d %(noun)s.") % {"max": self.max_items, "noun": self.item_noun})
 
         errors = []
         for item in value:
-            error = check_csrf_origin(item)
+            error = self.validator(item)
             if error:
                 errors.append(error)
 
@@ -134,3 +148,29 @@ class CSRFListPreference(StringListPreference):
             raise ValidationError(errors)
 
         return value
+
+
+class CSRFListPreference(OriginListPreference):
+    serializer = CSRFSerializer
+
+
+class CORSOriginsPreference(OriginListPreference):
+    serializer = CORSOriginsSerializer
+    validator = staticmethod(check_cors_origin)
+    max_items = CORS_MAX_ORIGINS
+
+
+class CORSRegexListPreference(OriginListPreference):
+    serializer = CORSRegexSerializer
+    validator = staticmethod(check_cors_regex)
+    max_items = CORS_MAX_ORIGIN_REGEXES
+    item_noun = _("regular expressions")
+    _validation_error_bad_type_text = _('Must be a list of valid regular expressions.')
+
+
+class CORSAllowAllPreference(types.BooleanPreference):
+    serializer = CORSAllowAllSerializer
+
+
+class CORSAllowCredentialsPreference(types.BooleanPreference):
+    serializer = CORSAllowCredentialsSerializer
