@@ -114,7 +114,7 @@ def network_manager_filter(http_filters=[], routes=[]):
 
 
 def transport_socket():
-    ts = {
+    transport_socket_config = {
         "name": "envoy.transport_sockets.tls",
         "typed_config": {
             "@type": DOWNSTREAM_TLS_CONTEXT,
@@ -130,6 +130,10 @@ def transport_socket():
                     "name": SDS_SECRET_CONFIG_NAME,
                     "sds_config": _rest_sds_config(),
                 },
+                "tls_params": {
+                    "tls_minimum_protocol_version": settings.GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION,
+                    "tls_maximum_protocol_version": settings.GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION,
+                },
             },
         },
     }
@@ -141,11 +145,13 @@ def transport_socket():
         # back to X25519 or P-256.
         # Order matters: curves are tried in preference order.
         # X25519MLKEM768/X25519 aren't FIPS compliant
-        ts["typed_config"]["common_tls_context"]["tls_params"] = {
-            "ecdh_curves": ["X25519MLKEM768", "X25519", "P-256"],
-        }
+        transport_socket_config["typed_config"]["common_tls_context"]["tls_params"]["ecdh_curves"] = [
+            "X25519MLKEM768",
+            "X25519",
+            "P-256",
+        ]
 
-    return ts
+    return transport_socket_config
 
 
 def _rest_sds_config() -> dict:

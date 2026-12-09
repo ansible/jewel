@@ -6,6 +6,7 @@ named constants and are used consistently across the codebase.
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from ansible_base.resource_registry.constants import SHARED_USER_RESOURCE_TYPE
 
 from aap_gateway_api.common.envoy import (
@@ -75,6 +76,14 @@ class TestEnvoyTypeUrlConstants:
 class TestXdsConfigsUseConstants:
     """Verify that xds_configs.py functions produce configs using the constants."""
 
+    def configure_transport_socket_settings(self, mock_settings):
+        mock_settings.GATEWAY_CERT_FILE = "/tmp/cert.pem"
+        mock_settings.GATEWAY_KEY_FILE = "/tmp/key.pem"
+        mock_settings.GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION = "TLSv1_2"
+        mock_settings.GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION = "TLSv1_3"
+        mock_settings.SDS_CLUSTER_NAMES = ["sds_cluster"]
+        mock_settings.SDS_REFRESH_DELAY_PROTOBUF_DURATION = "30s"
+
     @patch("aap_gateway_api.utils.xds_configs.settings")
     def test_path_rewrite_filter_uses_lua_filter(self, mock_settings):
         mock_settings.GATEWAY_PATH_REWRITE_SCRIPT_FILE = "/tmp/rewrite.lua"
@@ -110,22 +119,42 @@ class TestXdsConfigsUseConstants:
 
     @patch("aap_gateway_api.utils.xds_configs.settings")
     def test_transport_socket_uses_downstream_tls_context(self, mock_settings):
-        mock_settings.GATEWAY_CERT_FILE = "/tmp/cert.pem"
-        mock_settings.GATEWAY_KEY_FILE = "/tmp/key.pem"
-        mock_settings.SDS_CLUSTER_NAMES = ["sds_cluster"]
-        mock_settings.SDS_REFRESH_DELAY_PROTOBUF_DURATION = "30s"
+        self.configure_transport_socket_settings(mock_settings)
         from aap_gateway_api.utils.xds_configs import transport_socket
 
         result = transport_socket()
         assert result["typed_config"]["@type"] == DOWNSTREAM_TLS_CONTEXT
+        tls_params = result["typed_config"]["common_tls_context"]["tls_params"]
+        assert tls_params["tls_minimum_protocol_version"] == "TLSv1_2"
+        assert tls_params["tls_maximum_protocol_version"] == "TLSv1_3"
+
+    @pytest.mark.parametrize(
+        "minimum,maximum",
+        [
+            ("TLSv1_2", "TLSv1_2"),
+            ("TLSv1_3", "TLSv1_3"),
+        ],
+    )
+    @patch("aap_gateway_api.utils.xds_configs.default_backend")
+    @patch("aap_gateway_api.utils.xds_configs.settings")
+    def test_transport_socket_uses_configured_tls_protocol_bounds(self, mock_settings, mock_default_backend, minimum, maximum):
+        self.configure_transport_socket_settings(mock_settings)
+        mock_settings.GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION = minimum
+        mock_settings.GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION = maximum
+        fake_backend = MagicMock()
+        fake_backend._fips_enabled = True
+        mock_default_backend.return_value = fake_backend
+        from aap_gateway_api.utils.xds_configs import transport_socket
+
+        result = transport_socket()
+        tls_params = result["typed_config"]["common_tls_context"]["tls_params"]
+        assert tls_params["tls_minimum_protocol_version"] == minimum
+        assert tls_params["tls_maximum_protocol_version"] == maximum
 
     @patch("aap_gateway_api.utils.xds_configs.default_backend")
     @patch("aap_gateway_api.utils.xds_configs.settings")
     def test_transport_socket_ecdh_curves(self, mock_settings, mock_default_backend):
-        mock_settings.GATEWAY_CERT_FILE = "/tmp/cert.pem"
-        mock_settings.GATEWAY_KEY_FILE = "/tmp/key.pem"
-        mock_settings.SDS_CLUSTER_NAMES = ["sds_cluster"]
-        mock_settings.SDS_REFRESH_DELAY_PROTOBUF_DURATION = "30s"
+        self.configure_transport_socket_settings(mock_settings)
         fake_backend = MagicMock()
         fake_backend._fips_enabled = False
         mock_default_backend.return_value = fake_backend
@@ -138,31 +167,25 @@ class TestXdsConfigsUseConstants:
     @patch("aap_gateway_api.utils.xds_configs.default_backend")
     @patch("aap_gateway_api.utils.xds_configs.settings")
     def test_transport_socket_ecdh_curves_fips(self, mock_settings, mock_default_backend):
-        mock_settings.GATEWAY_CERT_FILE = "/tmp/cert.pem"
-        mock_settings.GATEWAY_KEY_FILE = "/tmp/key.pem"
-        mock_settings.SDS_CLUSTER_NAMES = ["sds_cluster"]
-        mock_settings.SDS_REFRESH_DELAY_PROTOBUF_DURATION = "30s"
+        self.configure_transport_socket_settings(mock_settings)
         fake_backend = MagicMock()
         fake_backend._fips_enabled = True
         mock_default_backend.return_value = fake_backend
         from aap_gateway_api.utils.xds_configs import transport_socket
 
         result = transport_socket()
-        assert "tls_params" not in result["typed_config"]["common_tls_context"]
+        assert "ecdh_curves" not in result["typed_config"]["common_tls_context"]["tls_params"]
 
     @patch("aap_gateway_api.utils.xds_configs.default_backend")
     @patch("aap_gateway_api.utils.xds_configs.settings")
     def test_transport_socket_ecdh_curves_no_fips_attr(self, mock_settings, mock_default_backend):
-        mock_settings.GATEWAY_CERT_FILE = "/tmp/cert.pem"
-        mock_settings.GATEWAY_KEY_FILE = "/tmp/key.pem"
-        mock_settings.SDS_CLUSTER_NAMES = ["sds_cluster"]
-        mock_settings.SDS_REFRESH_DELAY_PROTOBUF_DURATION = "30s"
+        self.configure_transport_socket_settings(mock_settings)
         fake_backend = MagicMock()
         mock_default_backend.return_value = fake_backend
         from aap_gateway_api.utils.xds_configs import transport_socket
 
         result = transport_socket()
-        assert "tls_params" not in result["typed_config"]["common_tls_context"]
+        assert "ecdh_curves" not in result["typed_config"]["common_tls_context"]["tls_params"]
 
 
 class TestApiGatewayV1PrefixConstant:

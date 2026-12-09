@@ -10,6 +10,7 @@ from dynaconf import Dynaconf, Validator
 logger = logging.getLogger('aap.gateway.settings.utils')
 _GATEWAY_ETC_DIRECTORY = '/etc/ansible-automation-platform/gateway/'
 _MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
+_TLS_PROTOCOL_VERSIONS = ('TLSv1_2', 'TLSv1_3')
 
 # Dynaconf converts only a subset of boolean spellings (true/false and
 # True/False) from environment variables. Others such as "FALSE", "No", or "1"
@@ -17,6 +18,13 @@ _MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
 # setting. Validate the type so unsupported values fail loudly.
 DYNACONF_VALIDATORS = [
     Validator("API_ROOTS_REQUIRE_AUTHENTICATION", is_type_of=bool),
+    Validator("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", is_type_of=str, is_in=_TLS_PROTOCOL_VERSIONS),
+    Validator("GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION", is_type_of=str, is_in=_TLS_PROTOCOL_VERSIONS),
+    Validator(
+        "GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION",
+        condition=lambda value: value != "TLSv1_2",
+        when=Validator("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", condition=lambda value: value == "TLSv1_3"),
+    ),
 ]
 
 
