@@ -2,6 +2,9 @@ from cryptography.hazmat.backends import default_backend
 from django.conf import settings
 
 from aap_gateway_api.common.envoy import (
+    CORS_FILTER,
+    CORS_FILTER_TYPE,
+    CORS_POLICY_TYPE,
     DOWNSTREAM_TLS_CONTEXT,
     EXT_AUTH_FILTER,
     EXT_AUTH_PER_ROUTE,
@@ -14,6 +17,16 @@ from aap_gateway_api.common.envoy import (
 )
 
 SDS_SECRET_CONFIG_NAME = "validation_context_sds"
+
+CORS_RESPONSE_HEADERS_TO_REMOVE = [
+    "access-control-allow-origin",
+    "access-control-allow-credentials",
+    "access-control-allow-methods",
+    "access-control-allow-headers",
+    "access-control-expose-headers",
+    "access-control-max-age",
+    "access-control-allow-private-network",
+]
 
 
 def path_rewrite_filter():
@@ -47,6 +60,13 @@ def external_auth_filter():
     }
 
 
+def cors_filter():
+    return {
+        "name": CORS_FILTER,
+        "typed_config": {"@type": CORS_FILTER_TYPE},
+    }
+
+
 def http_router_filter():
     return {"name": "envoy.filters.http.router", "typed_config": {"@type": HTTP_ROUTER}}
 
@@ -69,7 +89,27 @@ def redirect_route(path, redirect_path):
     }
 
 
-def network_manager_filter(http_filters=[], routes=[]):
+def network_manager_filter(http_filters=[], routes=[], cors_policy=None):
+    virtual_host = {
+        "name": "local_route",
+        "domains": [
+            "*",
+        ],
+        "routes": routes,
+    }
+    if cors_policy:
+        virtual_host["typed_per_filter_config"] = {CORS_FILTER: {"@type": CORS_POLICY_TYPE, **cors_policy}}
+        # The gateway policy is authoritative. Strip CORS headers that an
+        # upstream service may have added so a disallowed origin cannot bypass
+        # the gateway policy on a simple, non-preflight request.
+        virtual_host["response_headers_to_remove"] = CORS_RESPONSE_HEADERS_TO_REMOVE
+        # Envoy's CORS filter does not add Vary: Origin itself. Add it at the
+        # virtual host so intermediate caches keep origin-specific responses
+        # separate.
+        virtual_host["response_headers_to_add"] = [
+            {"header": {"key": "vary", "value": "Origin"}, "append_action": "APPEND_IF_EXISTS_OR_ADD"},
+        ]
+
     return {
         "name": "envoy.filters.network.http_connection_manager",
         "typed_config": {
@@ -87,15 +127,7 @@ def network_manager_filter(http_filters=[], routes=[]):
             "http_filters": http_filters,
             "route_config": {
                 "name": "local_route",
-                "virtual_hosts": [
-                    {
-                        "name": "local_route",
-                        "domains": [
-                            "*",
-                        ],
-                        "routes": routes,
-                    }
-                ],
+                "virtual_hosts": [virtual_host],
             },
             "tracing": {
                 "provider": {

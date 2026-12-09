@@ -1,0 +1,19 @@
+---
+title: Configurable CORS for gateway API paths
+type:
+  - added
+breaking: false
+endpoint:
+  - /api/gateway/v1/settings/
+summary: >-
+  Added opt-in CORS configuration for browser clients. Gateway applies the
+  configured origins to every API route through Envoy, including gateway,
+  controller, hub, and EDA paths. Administrators can configure
+  CORS_ALLOWED_ORIGINS, CORS_ALLOWED_ORIGIN_REGEXES, CORS_ALLOW_ALL_ORIGINS,
+  and CORS_ALLOW_CREDENTIALS through the gateway settings UI or deployment
+  settings.
+migration: >-
+  CORS remains disabled by default. To allow a browser application, add its
+  origin to CORS_ALLOWED_ORIGINS. Users migrating from AAP 2.4 can move
+  CORS_ALLOWED_ORIGIN_REGEXES values to the operator extra_settings or gateway
+  settings UI.

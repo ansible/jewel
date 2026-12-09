@@ -6,20 +6,57 @@ from unittest.mock import patch
 import pytest
 from django.db import connection
 from django.db.utils import NotSupportedError
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.urls import reverse
+from envoy.config.listener.v3.listener_pb2 import Listener
+from envoy.extensions.filters.http.cors.v3 import cors_pb2
+from envoy.extensions.filters.network.http_connection_manager.v3 import http_connection_manager_pb2
+from google.protobuf import symbol_database
+from google.protobuf.json_format import ParseDict
 
+from aap_gateway_api.common.envoy import CORS_FILTER
 from aap_gateway_api.models import Route
 from aap_gateway_api.models.ca_certificate import CACertificate
+from aap_gateway_api.utils.cors import build_cors_policy
 from aap_gateway_api.utils.xds_configs import SDS_SECRET_CONFIG_NAME
 from aap_gateway_api.views.api.envoy.rest_control_plane import (
     XDS_CACHE_KEY_CDS,
     XDS_CACHE_KEY_LDS,
+    XDS_CACHE_KEY_LDS_V2,
     XDS_CACHE_KEY_SDS,
     SecretDiscoverServiceView,
     XDSView,
+    _cors_policy_fingerprint,
     _sanitize_for_log,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_xds_state():
+    """Clear cached preference values and xDS entries between tests."""
+    from django.core.cache import cache
+
+    from aap_gateway_api.preferences import gateway_preference_registry
+
+    manager = gateway_preference_registry.manager()
+    preference_keys = [
+        manager.get_cache_key("configuration", name)
+        for name in (
+            "CORS_ALLOWED_ORIGINS",
+            "CORS_ALLOWED_ORIGIN_REGEXES",
+            "CORS_ALLOW_ALL_ORIGINS",
+            "CORS_ALLOW_CREDENTIALS",
+        )
+    ]
+    cache.delete_many(
+        preference_keys
+        + [
+            XDS_CACHE_KEY_CDS,
+            XDS_CACHE_KEY_LDS,
+            XDS_CACHE_KEY_LDS_V2,
+            XDS_CACHE_KEY_SDS,
+        ]
+    )
 
 
 @pytest.fixture
@@ -49,10 +86,50 @@ def test_lds_cache_hit_returns_cached_response(unauthenticated_api_client, full_
     url = reverse("lds")
     first = unauthenticated_api_client.post(url, data={})
     assert first.status_code == 200
-    assert cache.get(XDS_CACHE_KEY_LDS) is not None
+    assert cache.get(XDS_CACHE_KEY_LDS_V2) is not None
     second = unauthenticated_api_client.post(url, data={})
     assert second.status_code == 200
     assert second.data == first.data
+
+
+def _lds_cors_origin(response):
+    resource = dict(response.data["resources"][0])
+    resource.pop("@type", None)
+    listener = Listener()
+    ParseDict(resource, listener, descriptor_pool=symbol_database.Default().pool)
+    http_connection_manager = http_connection_manager_pb2.HttpConnectionManager()
+    listener.filter_chains[0].filters[0].typed_config.Unpack(http_connection_manager)
+    cors_config = http_connection_manager.route_config.virtual_hosts[0].typed_per_filter_config[CORS_FILTER]
+    cors_policy = cors_pb2.CorsPolicy()
+    cors_config.Unpack(cors_policy)
+    return cors_policy.allow_origin_string_match[0].exact
+
+
+@pytest.mark.django_db
+def test_lds_cache_rebuilds_when_cors_policy_changes(unauthenticated_api_client, full_service_hierarchy_controller):
+    """A cached listener is rebuilt when the CORS settings no longer match it.
+
+    xDS cache entries never expire, so a settings-file or operator
+    extra_settings change followed by a restart must still take effect even
+    when the old entry survived the restart.
+    """
+    from django.core.cache import cache
+
+    cache.delete(XDS_CACHE_KEY_LDS_V2)
+    url = reverse("lds")
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://first.example.com"]):
+        first = unauthenticated_api_client.post(url, data={})
+        assert first.status_code == 200
+        assert _lds_cors_origin(first) == "https://first.example.com"
+        cached = cache.get(XDS_CACHE_KEY_LDS_V2)
+        assert cached["fingerprint"] == _cors_policy_fingerprint(build_cors_policy())
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://second.example.com"]):
+        second = unauthenticated_api_client.post(url, data={})
+
+    assert second.status_code == 200
+    assert _lds_cors_origin(second) == "https://second.example.com"
 
 
 @pytest.mark.django_db
@@ -161,7 +238,62 @@ def test_lds_empty_response_not_cached_during_bootstrap(unauthenticated_api_clie
     first = unauthenticated_api_client.post(url, data={})
     assert first.status_code == 200
     # Cache should be empty since there are no ports
-    assert cache.get(XDS_CACHE_KEY_LDS) is None
+    assert cache.get(XDS_CACHE_KEY_LDS_V2) is None
+
+
+@pytest.mark.django_db
+def test_lds_includes_cors_policy(unauthenticated_api_client, full_service_hierarchy_controller):
+    from django.core.cache import cache
+
+    cache.delete_many([XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2])
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://app.example.com"]):
+        response = unauthenticated_api_client.post(reverse("lds"), data={})
+
+    assert response.status_code == 200
+    resource = dict(response.data["resources"][0])
+    resource.pop("@type", None)
+    listener = Listener()
+    ParseDict(resource, listener, descriptor_pool=symbol_database.Default().pool)
+
+    http_connection_manager = http_connection_manager_pb2.HttpConnectionManager()
+    listener.filter_chains[0].filters[0].typed_config.Unpack(http_connection_manager)
+    assert any(http_filter.name == CORS_FILTER for http_filter in http_connection_manager.http_filters)
+
+    cors_config = http_connection_manager.route_config.virtual_hosts[0].typed_per_filter_config[CORS_FILTER]
+    cors_policy = cors_pb2.CorsPolicy()
+    cors_config.Unpack(cors_policy)
+    assert cors_policy.allow_origin_string_match[0].exact == "https://app.example.com"
+    response_headers = http_connection_manager.route_config.virtual_hosts[0].response_headers_to_add
+    assert any(header.header.key == "vary" and header.header.value == "Origin" for header in response_headers)
+    assert sorted(http_connection_manager.route_config.virtual_hosts[0].response_headers_to_remove) == [
+        "access-control-allow-credentials",
+        "access-control-allow-headers",
+        "access-control-allow-methods",
+        "access-control-allow-origin",
+        "access-control-allow-private-network",
+        "access-control-expose-headers",
+        "access-control-max-age",
+    ]
+
+
+@pytest.mark.django_db
+def test_lds_survives_invalid_cors_regex_setting(unauthenticated_api_client, full_service_hierarchy_controller):
+    from django.core.cache import cache
+
+    cache.delete_many([XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2])
+    with override_settings(CORS_ALLOWED_ORIGIN_REGEXES=["("]):
+        response = unauthenticated_api_client.post(reverse("lds"), data={})
+
+    assert response.status_code == 200
+    resource = dict(response.data["resources"][0])
+    resource.pop("@type", None)
+    listener = Listener()
+    ParseDict(resource, listener, descriptor_pool=symbol_database.Default().pool)
+
+    http_connection_manager = http_connection_manager_pb2.HttpConnectionManager()
+    listener.filter_chains[0].filters[0].typed_config.Unpack(http_connection_manager)
+    assert all(http_filter.name != CORS_FILTER for http_filter in http_connection_manager.http_filters)
+    assert not http_connection_manager.route_config.virtual_hosts[0].response_headers_to_remove
 
 
 @pytest.mark.django_db
@@ -253,7 +385,7 @@ def test_lds_bootstrap_recovery_path(unauthenticated_api_client, full_service_hi
     # Step 1: Poll with empty DB (bootstrap phase)
     empty_response = unauthenticated_api_client.post(url, data={})
     assert empty_response.status_code == 200
-    assert cache.get(XDS_CACHE_KEY_LDS) is None  # Empty response NOT cached
+    assert cache.get(XDS_CACHE_KEY_LDS_V2) is None  # Empty response NOT cached
     # Verify response is truly empty (no resources)
     assert "resources" not in empty_response.data or len(empty_response.data.get("resources", [])) == 0
 
@@ -282,9 +414,10 @@ def test_lds_bootstrap_recovery_path(unauthenticated_api_client, full_service_hi
     assert "resources" in populated_response.data
     assert len(populated_response.data.get("resources", [])) > 0
     # Cache should now be populated
-    cached = cache.get(XDS_CACHE_KEY_LDS)
+    cached = cache.get(XDS_CACHE_KEY_LDS_V2)
     assert cached is not None
-    assert cached == populated_response.data
+    assert cached["fingerprint"] == _cors_policy_fingerprint(build_cors_policy())
+    assert cached["data"] == populated_response.data
 
 
 @pytest.mark.parametrize(
@@ -354,3 +487,41 @@ def test_collect_db_ca_certs_skips_empty_mixed_with_valid(secret_view, randname)
     )
     secret = secret_view._collect_db_ca_certs()
     assert secret["validation_context"]["trusted_ca"]["inline_string"] == pem
+
+
+@pytest.mark.django_db
+def test_lds_ignores_legacy_cache_entry(unauthenticated_api_client, full_service_hierarchy_controller):
+    """An entry written by an older release under xds:lds is never served."""
+    from django.core.cache import cache
+
+    legacy_response = {"resources": []}
+    cache.delete_many([XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2])
+    cache.set(XDS_CACHE_KEY_LDS, legacy_response)
+
+    response = unauthenticated_api_client.post(reverse("lds"), data={})
+
+    assert response.status_code == 200
+    assert response.data.get("resources")
+    assert cache.get(XDS_CACHE_KEY_LDS) == legacy_response
+    assert cache.get(XDS_CACHE_KEY_LDS_V2)["fingerprint"]
+
+
+@pytest.mark.django_db
+def test_lds_cache_entry_has_ttl(monkeypatch, unauthenticated_api_client, full_service_hierarchy_controller):
+    """The v2 entry expires so an old pod's port change cannot pin it forever."""
+    from types import SimpleNamespace
+
+    from aap_gateway_api.views.api.envoy import rest_control_plane
+
+    calls = {}
+
+    def _set(key, value, timeout=None, **kwargs):
+        calls["timeout"] = timeout
+
+    fake_cache = SimpleNamespace(get=lambda key, default=None: None, set=_set, delete_many=lambda keys: None)
+    monkeypatch.setattr(rest_control_plane, "cache", fake_cache)
+
+    response = unauthenticated_api_client.post(reverse("lds"), data={})
+
+    assert response.status_code == 200
+    assert calls["timeout"] == rest_control_plane.XDS_LDS_CACHE_TIMEOUT
