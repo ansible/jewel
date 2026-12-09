@@ -13,11 +13,6 @@ metadata:
     pipelinesascode.tekton.dev/on-event: "[pull_request]"
     pipelinesascode.tekton.dev/on-target-branch: "[devel]"
     pipelinesascode.tekton.dev/on-comment: "^/run-atf-tests$"
-    pipelinesascode.tekton.dev/on-path-change: >-
-      [.tekton/**, aap_gateway_api/**, .containerignore, README.md,
-      requirements/requirements.in, requirements/requirements_git.txt,
-      requirements/requirements_mssql.in, requirements/requirements_mssql.txt,
-      pyproject.toml]
     pipelinesascode.tekton.dev/target-namespace: ansible-ci-tenant
   labels:
     appstudio.openshift.io/application: '{{repo_owner}}'
