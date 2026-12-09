@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 import re
 from urllib.parse import urlsplit
@@ -27,6 +29,7 @@ from aap_gateway_api.models.service_type import DefaultServiceType
 from envoy.extensions.transport_sockets.tls.v3 import tls_pb2  # noqa: F401
 from envoy.extensions.filters.http.router.v3 import router_pb2  # noqa: F401
 from envoy.extensions.filters.http.lua.v3 import lua_pb2  # noqa: F401
+from envoy.extensions.filters.http.cors.v3 import cors_pb2  # noqa: F401
 from envoy.extensions.access_loggers.stream.v3 import stream_pb2  # noqa: F401
 from envoy.extensions.filters.http.ext_authz.v3 import ext_authz_pb2  # noqa: F401
 from envoy.extensions.filters.network.http_connection_manager.v3 import http_connection_manager_pb2  # noqa: F401
@@ -35,6 +38,7 @@ from envoy.service.secret.v3 import sds_pb2, sds_pb2_grpc  # noqa: F401
 from envoy.extensions.transport_sockets.tls.v3.secret_pb2 import Secret
 from aap_gateway_api.models.ca_certificate import CACertificate
 from aap_gateway_api.utils.xds_configs import SDS_SECRET_CONFIG_NAME
+from aap_gateway_api.utils.cors import build_cors_policy
 from drf_spectacular.utils import extend_schema
 
 # isort: on
@@ -42,7 +46,17 @@ from drf_spectacular.utils import extend_schema
 logger = logging.getLogger("aap_gateway_api.views.api.envoy.rest_control_plane")
 
 XDS_CACHE_KEY_CDS = "xds:cds"
+# "xds:lds" holds the unversioned response shape that older Gateway releases
+# read during a rolling upgrade or after a rollback. Never change the value
+# format under that key; fingerprinted entries live under a new key so old and
+# new pods cannot read each other's entries.
 XDS_CACHE_KEY_LDS = "xds:lds"
+XDS_CACHE_KEY_LDS_V2 = "xds:lds:v2"
+XDS_LDS_CACHE_KEYS = (XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2)
+# Older releases can only invalidate "xds:lds", so a port or route change they
+# commit during a rolling upgrade would leave the fingerprinted entry behind.
+# Bound that window with a TTL instead of adding a port lookup on every hit.
+XDS_LDS_CACHE_TIMEOUT = 60
 XDS_CACHE_KEY_SDS = "xds:sds"
 
 _LOGGED_PATH_MAX_LENGTH = 200
@@ -66,14 +80,26 @@ _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # that Envoy's prefix matching does not catch.
 #
 # Responses are cached and invalidated by model signals (see
-# aap_gateway_api/signals/xds_cache.py) so that the ~5-second Envoy
-# polling interval does not trigger full DB rebuilds every time.
+# aap_gateway_api/signals/xds_cache.py) so that each Envoy xDS poll does not
+# trigger a full DB rebuild.
 # ---------------------------------------------------------------------------
 
 
 def invalidate_xds_cache(*keys):
     """Delete one or more xDS cache keys."""
     cache.delete_many(keys)
+
+
+def _cors_policy_fingerprint(cors_policy):
+    """Return a stable fingerprint for the CORS policy in a cached listener.
+
+    xDS cache entries live in Redis with no expiry, and a rolling restart can
+    let the outgoing pod repopulate an entry after the new pod clears it. A
+    settings-file or operator ``extra_settings`` change must still take effect,
+    so the cached listener records the policy it was built with and is rebuilt
+    when the current policy no longer matches.
+    """
+    return hashlib.sha256(json.dumps(cors_policy, sort_keys=True).encode()).hexdigest()
 
 
 def _request_path_was_percent_encoded(request):
@@ -196,9 +222,12 @@ class ListenerDiscoverServiceView(XDSView):
     permission_classes = []
 
     def post(self, request, format=None):
-        cached = cache.get(XDS_CACHE_KEY_LDS)
-        if cached is not None:
-            return Response(cached)
+        cors_policy = build_cors_policy()
+        cors_fingerprint = _cors_policy_fingerprint(cors_policy)
+
+        cached = cache.get(XDS_CACHE_KEY_LDS_V2)
+        if isinstance(cached, dict) and cached.get("fingerprint") == cors_fingerprint:
+            return Response(cached["data"])
 
         ports = self.get_qs(request, HTTPPort, "envoy_listener_name").prefetch_related(
             Prefetch('routes', queryset=Route.objects.select_related('service_cluster__service_type').order_by('order')),
@@ -212,12 +241,16 @@ class ListenerDiscoverServiceView(XDSView):
             if gw_route:
                 gw_cluster_name = gw_route.envoy_cluster_name
 
-        listeners = [x.get_xds_listener_config(gateway_cluster_name=gw_cluster_name) for x in ports]
+        listeners = [x.get_xds_listener_config(gateway_cluster_name=gw_cluster_name, cors_policy=cors_policy) for x in ports]
 
         response_data = self.get_xds_response(Listener, listeners)
         # Only cache if we have resources; empty responses during bootstrap should not be cached
         if listeners:
-            cache.set(XDS_CACHE_KEY_LDS, response_data)
+            cache.set(
+                XDS_CACHE_KEY_LDS_V2,
+                {"fingerprint": cors_fingerprint, "data": response_data},
+                timeout=XDS_LDS_CACHE_TIMEOUT,
+            )
         return Response(response_data)
 
 

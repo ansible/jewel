@@ -9,6 +9,16 @@ from aap_gateway_api.models import AdditionalRoute, HTTPPort, ServiceAPIRoute, S
 API_PORT_NAME = "port-9080"
 
 
+@pytest.fixture(autouse=True)
+def _clear_xds_cache():
+    """Isolate xDS responses: transaction rollback leaves no commit to invalidate."""
+    from django.core.cache import cache
+
+    from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_CDS, XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2, XDS_CACHE_KEY_SDS
+
+    cache.delete_many([XDS_CACHE_KEY_CDS, XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2, XDS_CACHE_KEY_SDS])
+
+
 def _first_matching_route(routes, path):
     for route in routes:
         match = route["match"]

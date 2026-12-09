@@ -3,6 +3,7 @@ from django.conf import settings
 from django.utils.translation import gettext as _
 
 from aap_gateway_api.utils import register
+from aap_gateway_api.utils.cors import invalidate_cors_xds_cache
 from aap_gateway_api.utils.jwt_token import update_jwt_public_key
 
 register(
@@ -357,6 +358,71 @@ register(
     help_text=_("List of CSRF trusted origin URLs. Note, if there are values in Djangos CSRF_TRUSTED_ORIGIN, they will always appear in this list."),
     encrypted=False,
     label=_('CSRF Trusted Origins List'),
+)
+
+register(
+    section="configuration",
+    preference_name="CORS_ALLOWED_ORIGINS",
+    required=False,
+    default=[],
+    preference_type="CORS_origins",
+    help_text=_(
+        "List of origins allowed to make cross-origin browser requests. Use exact origins such as "
+        "https://app.example.com, wildcard subdomains such as https://*.example.com, or * to allow all origins. "
+        "Values in the CORS_ALLOWED_ORIGINS setting always appear in this list."
+    ),
+    encrypted=False,
+    label=_('CORS Allowed Origins'),
+    on_update=invalidate_cors_xds_cache,
+)
+
+register(
+    section="configuration",
+    preference_name="CORS_ALLOWED_ORIGIN_REGEXES",
+    required=False,
+    default=[],
+    preference_type="CORS_regex_list",
+    help_text=_(
+        "List of regular expressions matched against the browser Origin header. Patterns use the same prefix "
+        "matching as django-cors-headers; anchor with ^ and $ for an exact match. Values in the "
+        "CORS_ALLOWED_ORIGIN_REGEXES setting always appear in this list."
+    ),
+    encrypted=False,
+    label=_('CORS Allowed Origin Regexes'),
+    on_update=invalidate_cors_xds_cache,
+)
+
+register(
+    section="configuration",
+    preference_name="CORS_ALLOW_ALL_ORIGINS",
+    required=False,
+    default=False,
+    preference_type="CORS_allow_all",
+    help_text=_(
+        "WARNING: Allows any website to make cross-origin browser requests to this Gateway. Use only for testing or in a "
+        "fully trusted environment. Do not combine this with CORS_ALLOW_CREDENTIALS outside a trusted test environment. "
+        "A true value in the CORS_ALLOW_ALL_ORIGINS setting always takes precedence over this preference."
+    ),
+    encrypted=False,
+    label=_('Allow All CORS Origins'),
+    on_update=invalidate_cors_xds_cache,
+)
+
+register(
+    section="configuration",
+    preference_name="CORS_ALLOW_CREDENTIALS",
+    required=False,
+    default=False,
+    preference_type="CORS_allow_credentials",
+    help_text=_(
+        "WARNING: Allows browsers to send cookies with cross-origin requests from allowed origins. "
+        "Do not combine this with CORS_ALLOW_ALL_ORIGINS outside a trusted test environment. "
+        "Session-authenticated cookie clients also need matching CSRF trusted origins. Leave disabled unless required. "
+        "A true value in the CORS_ALLOW_CREDENTIALS setting always takes precedence over this preference."
+    ),
+    encrypted=False,
+    label=_('Allow CORS Credentials'),
+    on_update=invalidate_cors_xds_cache,
 )
 
 register(

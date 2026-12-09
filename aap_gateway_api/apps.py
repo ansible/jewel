@@ -35,9 +35,9 @@ def _notify_on_preference_update(sender, section, name, old_value, new_value, **
 
 
 def _clear_xds_cache_on_startup():
-    from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_CDS, XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_SDS, invalidate_xds_cache
+    from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_CDS, XDS_CACHE_KEY_SDS, XDS_LDS_CACHE_KEYS, invalidate_xds_cache
 
-    invalidate_xds_cache(XDS_CACHE_KEY_CDS, XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_SDS)
+    invalidate_xds_cache(XDS_CACHE_KEY_CDS, *XDS_LDS_CACHE_KEYS, XDS_CACHE_KEY_SDS)
 
 
 class MyAppConfig(AppConfig):
