@@ -156,6 +156,7 @@ _CORS_UNSUPPORTED_REGEX_PATTERNS = (
     ("(?#", "inline comments are not supported"),
     ("(?(", "conditional groups are not supported"),
     ("(?P=", "named backreferences are not supported"),
+    ("[[:", "POSIX character classes are not supported; use explicit ranges"),
     ("\\N{", "named Unicode escapes are not supported"),
     ("\\u", "\\u escapes are not supported; use a literal character or a supported escape"),
     ("\\U", "\\U escapes are not supported; use a literal character or a supported escape"),
@@ -203,13 +204,26 @@ def _cors_repeat_count(match: re.Match) -> int:
     return int(upper) if upper else int(match.group(1))
 
 
-def _cors_class_end(value: str, index: int) -> int:
-    """Return the index just past a character class that starts at index."""
+def _cors_class_end(value: str, index: int) -> tuple[int, int]:
+    """Return the index past a class and its estimated RE2 instruction cost.
+
+    RE2 compiles roughly one instruction per byte range in a class, so a large
+    class is not a single atom. Count ranges and single characters.
+    """
     index += 1
     length = len(value)
+    cost = 0
     while index < length and value[index] != "]":
-        index += 2 if value[index] == "\\" else 1
-    return index + 1
+        if value[index] == "\\":
+            cost += 1
+            index += 2
+        elif index + 2 < length and value[index + 1] == "-" and value[index + 2] != "]":
+            cost += 1
+            index += 3
+        else:
+            cost += 1
+            index += 1
+    return index + 1, max(cost, 1)
 
 
 def _cors_group_repeat(value: str, index: int) -> tuple[int, int]:
@@ -233,8 +247,8 @@ def _cors_pattern_tokens(value: str) -> list[tuple[str, int]]:
             tokens.append(("atom", 1))
             index += 2
         elif char == "[":
-            index = _cors_class_end(value, index)
-            tokens.append(("atom", 1))
+            index, cost = _cors_class_end(value, index)
+            tokens.append(("atom", cost))
         elif char == "(":
             tokens.append(("open", 1))
             index += 1
@@ -269,7 +283,7 @@ def _cors_apply_repeat(frame: dict, repeat: int, value: str) -> Optional[str]:
     if repeat > CORS_RE2_MAX_REPEAT_COUNT:
         return f"Repetition counts above {CORS_RE2_MAX_REPEAT_COUNT} are not supported. Got: {value}"
     frame["repeat"] = max(frame["repeat"], repeat)
-    frame["size"] += max(repeat - 1, 0)
+    frame["size"] += frame.get("last", 1) * max(repeat - 1, 0)
     return None
 
 
@@ -285,17 +299,18 @@ def _cors_expansion_error(value: str) -> Optional[str]:
     """
     # Each frame tracks the estimated instruction count of its body and the
     # largest repeat count applied to anything inside it.
-    stack = [{"size": 0, "repeat": 1}]
+    stack = [{"size": 0, "repeat": 1, "last": 1}]
     for kind, repeat in _cors_pattern_tokens(value):
         if kind == "open":
-            stack.append({"size": 0, "repeat": 1})
+            stack.append({"size": 0, "repeat": 1, "last": 1})
             continue
         if kind == "close":
             error = _cors_close_group(stack, repeat, value)
         elif kind == "repeat":
             error = _cors_apply_repeat(stack[-1], repeat, value)
         else:
-            stack[-1]["size"] += 1
+            stack[-1]["size"] += repeat
+            stack[-1]["last"] = repeat
             error = None
         if error:
             return error
@@ -313,14 +328,23 @@ def _cors_backreference_error(value: str) -> Optional[str]:
 
 
 def _has_unescaped_possessive_quantifier(value: str) -> bool:
-    for index in range(1, len(value)):
-        if value[index] == "+" and value[index - 1] in "*+?" and not _is_escaped(value, index - 1):
+    index = 0
+    length = len(value)
+    while index < length:
+        char = value[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "[":
+            index, _ = _cors_class_end(value, index)
+            continue
+        if char == "+" and index and value[index - 1] in "*+?" and not _is_escaped(value, index - 1):
             return True
-
-    for match in re.finditer(r"\{[^{}]+\}\+", value):
-        if not _is_escaped(value, match.start()):
-            return True
-
+        if char == "{":
+            match = _CORS_REPETITION_RE.match(value, index)
+            if match and match.end() < length and value[match.end()] == "+":
+                return True
+        index += 1
     return False
 
 

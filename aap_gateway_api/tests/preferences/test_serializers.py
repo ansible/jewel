@@ -52,3 +52,32 @@ def test_json_serializer_rejects_unparseable_value(value):
 def test_json_serializer_rejects_unserializable_db_value():
     with pytest.raises(SerializationError):
         JSONSerializer.to_db(object())
+
+
+def test_list_save_parsing_skips_settings_union():
+    from django.test import override_settings
+
+    from aap_gateway_api.preferences.serializers import CORSOriginsSerializer
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://settings.example.com"]):
+        parsed = CORSOriginsSerializer.to_python_for_save('["https://submitted.example.com"]')
+        merged = CORSOriginsSerializer.to_python('["https://submitted.example.com"]')
+
+    assert parsed == ["https://submitted.example.com"]
+    assert "https://settings.example.com" in merged
+
+
+def test_cors_origins_save_validates_submitted_list_only():
+    from django.test import override_settings
+
+    from aap_gateway_api.preferences import gateway_preference_registry
+    from aap_gateway_api.preferences.serializers import CORSOriginsSerializer
+
+    preference = gateway_preference_registry.get("CORS_ALLOWED_ORIGINS", "configuration")
+    settings_origins = [f"https://s{index}.example.com" for index in range(100)]
+
+    with override_settings(CORS_ALLOWED_ORIGINS=settings_origins):
+        parsed = CORSOriginsSerializer.to_python_for_save('["https://submitted.example.com"]')
+
+    # The settings list is already at the cap; the submitted list is not.
+    preference.validate(parsed)

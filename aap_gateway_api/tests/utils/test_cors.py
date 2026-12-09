@@ -15,7 +15,7 @@ from aap_gateway_api.utils.cors import (
     invalidate_cors_xds_cache,
 )
 from aap_gateway_api.utils.requests import check_cors_origin, check_cors_regex, check_csrf_origin
-from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_LDS
+from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2
 
 CORS_PREFERENCE_NAMES = (
     "CORS_ALLOWED_ORIGINS",
@@ -99,6 +99,10 @@ def test_check_cors_origin(origin, expected_error):
         (123, "Expected string type"),
         ("a\tb", "control characters"),
         ("a{b}", None),
+        ("[?+]", None),
+        ("[*+]", None),
+        ("[[:alpha:]]", "POSIX character classes are not supported"),
+        (f"(?:[{''.join(chr(0x100 + i) for i in range(500))}]{{999}})", "expands to more than 10000"),
     ],
 )
 def test_check_cors_regex(regex, expected_error):
@@ -229,23 +233,31 @@ def test_build_cors_policy_credentials_without_origins_is_disabled():
 
 
 def test_build_cors_policy_never_raises(monkeypatch, caplog):
+    monkeypatch.setattr("aap_gateway_api.utils.cors._last_cors_policy", None)
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://stale.example.com"]):
+        good_policy = build_cors_policy()
+
     def _raise():
         raise RuntimeError("unexpected CORS failure")
 
     monkeypatch.setattr("aap_gateway_api.utils.cors._build_cors_policy", _raise)
 
-    assert build_cors_policy() is None
+    # Reuse the last good policy rather than dropping CORS and header stripping.
+    assert build_cors_policy() == good_policy
     assert "Unable to build the CORS policy" in caplog.text
 
 
 @pytest.mark.django_db
 def test_invalidate_cors_xds_cache(django_capture_on_commit_callbacks):
     cache.set(XDS_CACHE_KEY_LDS, {"listeners": []})
+    cache.set(XDS_CACHE_KEY_LDS_V2, {"fingerprint": "stale", "data": {}})
 
     with django_capture_on_commit_callbacks(execute=True):
         invalidate_cors_xds_cache()
 
     assert cache.get(XDS_CACHE_KEY_LDS) is None
+    assert cache.get(XDS_CACHE_KEY_LDS_V2) is None
 
 
 def test_build_cors_policy_skips_invalid_regexes(monkeypatch, caplog):
@@ -261,7 +273,7 @@ def test_build_cors_policy_skips_invalid_regexes(monkeypatch, caplog):
     policy = build_cors_policy()
 
     assert policy["allow_origin_string_match"] == [_safe_regex(r"^(?:^https://regex\.example\.com$).*$")]
-    assert "Ignoring invalid CORS origin regex" in caplog.text
+    assert "Ignoring invalid CORS_ALLOWED_ORIGIN_REGEXES value" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -332,3 +344,9 @@ def test_build_cors_policy_dedupes_equivalent_origins():
         policy = build_cors_policy()
 
     assert policy["allow_origin_string_match"] == [{"exact": "https://app.example.com"}]
+
+
+def test_as_list_logs_dropped_non_string_entries(caplog):
+    caplog.set_level(logging.WARNING, logger="aap.gateway.utils.cors")
+    assert _as_list(["https://a.example.com", 42, None]) == ["https://a.example.com"]
+    assert "Ignoring non-string entries" in caplog.text

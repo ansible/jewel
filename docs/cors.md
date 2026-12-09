@@ -63,6 +63,11 @@ whose counts multiply above 1000, and patterns that would compile to more than
 10000 RE2 instructions are also rejected, because Envoy would refuse the
 listener update.
 
+Patterns are also checked with Python's `re` module. A few expressions that RE2
+supports, such as `\p{L}`, are rejected for that reason, and POSIX classes such
+as `[[:alpha:]]` are rejected with an explicit message; use explicit ranges
+instead.
+
 Prefer `CORS_ALLOWED_ORIGINS` for exact hosts. Regexes are more flexible, but an
 unanchored pattern can match more origins than intended.
 

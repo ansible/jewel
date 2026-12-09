@@ -46,7 +46,13 @@ from drf_spectacular.utils import extend_schema
 logger = logging.getLogger("aap_gateway_api.views.api.envoy.rest_control_plane")
 
 XDS_CACHE_KEY_CDS = "xds:cds"
+# "xds:lds" holds the unversioned response shape that older Gateway releases
+# read during a rolling upgrade or after a rollback. Never change the value
+# format under that key; fingerprinted entries live under a new key so old and
+# new pods cannot read each other's entries.
 XDS_CACHE_KEY_LDS = "xds:lds"
+XDS_CACHE_KEY_LDS_V2 = "xds:lds:v2"
+XDS_LDS_CACHE_KEYS = (XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2)
 XDS_CACHE_KEY_SDS = "xds:sds"
 
 _LOGGED_PATH_MAX_LENGTH = 200
@@ -215,7 +221,7 @@ class ListenerDiscoverServiceView(XDSView):
         cors_policy = build_cors_policy()
         cors_fingerprint = _cors_policy_fingerprint(cors_policy)
 
-        cached = cache.get(XDS_CACHE_KEY_LDS)
+        cached = cache.get(XDS_CACHE_KEY_LDS_V2)
         if isinstance(cached, dict) and cached.get("fingerprint") == cors_fingerprint:
             return Response(cached["data"])
 
@@ -236,7 +242,7 @@ class ListenerDiscoverServiceView(XDSView):
         response_data = self.get_xds_response(Listener, listeners)
         # Only cache if we have resources; empty responses during bootstrap should not be cached
         if listeners:
-            cache.set(XDS_CACHE_KEY_LDS, {"fingerprint": cors_fingerprint, "data": response_data})
+            cache.set(XDS_CACHE_KEY_LDS_V2, {"fingerprint": cors_fingerprint, "data": response_data})
         return Response(response_data)
 
 

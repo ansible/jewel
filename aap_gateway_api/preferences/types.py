@@ -126,6 +126,7 @@ class OriginListPreference(StringListPreference):
     serializer = None
     validator = staticmethod(check_csrf_origin)
     max_items = None
+    item_noun = _("origins")
     _validation_error_bad_type_text = _('Must be a list of valid origins such as: ["https://localhost", "*", "https://*.example.com"]')
 
     def validate(self, value, **kwargs):
@@ -135,7 +136,7 @@ class OriginListPreference(StringListPreference):
             raise ValidationError(self._validation_error_bad_type_text)
 
         if self.max_items and len(value) > self.max_items:
-            raise ValidationError(_("Must contain at most %(max)d origins.") % {"max": self.max_items})
+            raise ValidationError(_("Must contain at most %(max)d %(noun)s.") % {"max": self.max_items, "noun": self.item_noun})
 
         errors = []
         for item in value:
@@ -159,30 +160,12 @@ class CORSOriginsPreference(OriginListPreference):
     max_items = CORS_MAX_ORIGINS
 
 
-class CORSRegexListPreference(StringListPreference):
+class CORSRegexListPreference(OriginListPreference):
     serializer = CORSRegexSerializer
+    validator = staticmethod(check_cors_regex)
     max_items = CORS_MAX_ORIGIN_REGEXES
+    item_noun = _("regular expressions")
     _validation_error_bad_type_text = _('Must be a list of valid regular expressions.')
-
-    def validate(self, value, **kwargs):
-        try:
-            super().validate(value)
-        except ValidationError:
-            raise ValidationError(self._validation_error_bad_type_text)
-
-        if len(value) > self.max_items:
-            raise ValidationError(_("Must contain at most %(max)d regular expressions.") % {"max": self.max_items})
-
-        errors = []
-        for item in value:
-            error = check_cors_regex(item)
-            if error:
-                errors.append(error)
-
-        if errors:
-            raise ValidationError(errors)
-
-        return value
 
 
 class CORSAllowAllPreference(types.BooleanPreference):

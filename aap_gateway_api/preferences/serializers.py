@@ -8,6 +8,10 @@ from aap_gateway_api.utils.requests import check_cors_origin, check_cors_regex, 
 
 logger = logging.getLogger("aap.gateway.preferences.serializers")
 
+# Kept separate from the helpers in utils/cors.py on purpose: this variant
+# preserves non-string entries so preference validation can raise its normal
+# bad-type error, while the xDS path filters them and logs.
+
 
 def _setting_list(value):
     """Normalize list-valued settings from Python or environment sources."""
@@ -104,6 +108,17 @@ class SettingsMergedListSerializer(JSONSerializer):
                 seen_values.add(value)
                 merged_values.append(value)
         return merged_values
+
+    @classmethod
+    def to_python_for_save(cls, value, **kwargs):
+        """Parse the submitted value without applying the settings union.
+
+        Declared explicitly because the settings API looks for this attribute.
+        Validation and the stored preference then cover only what the
+        administrator submitted; settings values are subtracted in to_db and
+        merged back in on read.
+        """
+        return JSONSerializer.to_python(value, **kwargs)
 
     @classmethod
     def to_db(cls, value, **kwargs):

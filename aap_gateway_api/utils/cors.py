@@ -38,6 +38,10 @@ def _get_effective_setting(name: str, default: Any) -> Any:
         return getattr(settings, name, default)
 
 
+# These helpers intentionally duplicate the ones in preferences/serializers.py:
+# the xDS path must keep working when the preference layer is unavailable, and
+# this variant filters non-string entries instead of preserving them so the
+# settings API can raise its normal bad-type validation error.
 def _as_list(value: Any) -> list[str]:
     if value is None:
         return []
@@ -50,7 +54,10 @@ def _as_list(value: Any) -> list[str]:
     if not isinstance(value, Iterable) or isinstance(value, (bytes, bytearray, dict)):
         logger.error("Expected a list for a CORS setting, got %r", value)
         return []
-    return [item for item in value if isinstance(item, str)]
+    items = [item for item in value if isinstance(item, str)]
+    if len(items) != len(list(value)):
+        logger.warning("Ignoring non-string entries in a CORS setting: %r", list(value))
+    return items
 
 
 def _as_bool(value: Any) -> bool:
@@ -126,17 +133,26 @@ def _dedupe_matchers(matchers: list[dict]) -> list[dict]:
     return unique
 
 
+_last_cors_policy: Optional[dict] = None
+
+
 def build_cors_policy() -> Optional[dict]:
     """Build the Envoy CorsPolicy for the current Gateway configuration.
 
     Returns None when CORS has not been configured. Invalid individual entries
     are skipped and logged so one bad value cannot break the xDS listener.
+
+    An unexpected failure keeps serving the last policy that built
+    successfully. Returning None would also drop the upstream
+    Access-Control-* header stripping, which would fail open.
     """
+    global _last_cors_policy
     try:
-        return _build_cors_policy()
+        _last_cors_policy = _build_cors_policy()
     except Exception:
-        logger.exception("Unable to build the CORS policy; serving LDS without CORS")
-        return None
+        logger.critical("Unable to build the CORS policy; reusing the last successful policy", exc_info=True)
+        return _last_cors_policy
+    return _last_cors_policy
 
 
 def _valid_origin_matchers(origins: list[str]) -> list[dict]:
@@ -144,7 +160,7 @@ def _valid_origin_matchers(origins: list[str]) -> list[dict]:
     for origin in origins:
         error = check_cors_origin(origin)
         if error:
-            logger.error("Ignoring invalid CORS origin: %s", error)
+            logger.error("Ignoring invalid CORS_ALLOWED_ORIGINS value: %s", error)
             continue
         matchers.append(_origin_matcher(origin))
     return matchers
@@ -155,7 +171,7 @@ def _valid_regex_matchers(regexes: list[str]) -> list[dict]:
     for regex in regexes:
         error = check_cors_regex(regex)
         if error:
-            logger.error("Ignoring invalid CORS origin regex: %s", error)
+            logger.error("Ignoring invalid CORS_ALLOWED_ORIGIN_REGEXES value: %s", error)
             continue
         matchers.append(_regex_matcher(regex))
     return matchers
@@ -203,8 +219,8 @@ def invalidate_cors_xds_cache(*args, **kwargs) -> None:
     def _clear_cache():
         # Lazy import avoids pulling the control plane into preference startup
         # and keeps this callback safe to register at module import time.
-        from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_LDS
+        from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_LDS_CACHE_KEYS
 
-        cache.delete(XDS_CACHE_KEY_LDS)
+        cache.delete_many(XDS_LDS_CACHE_KEYS)
 
     transaction.on_commit(_clear_cache)
