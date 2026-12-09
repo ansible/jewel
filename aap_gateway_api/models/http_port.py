@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 from aap_gateway_api.common.envoy import EXT_AUTH_FILTER, EXT_AUTH_PER_ROUTE
 from aap_gateway_api.models.service_type import DefaultServiceType
 from aap_gateway_api.utils.xds_configs import (
+    cors_filter,
     external_auth_filter,
     http_router_filter,
     network_manager_filter,
@@ -118,7 +119,7 @@ class HTTPPort(UniqueNamedCommonModel, AuditableModel):
 
         return super().save(*args, **kwargs)
 
-    def get_xds_listener_config(self, **kwargs):
+    def get_xds_listener_config(self, cors_policy=None, **kwargs):
         """
         Return the Envoy listener configuration for this port.
 
@@ -129,11 +130,13 @@ class HTTPPort(UniqueNamedCommonModel, AuditableModel):
             **kwargs: Keyword arguments forwarded to each route's XDS
                 configuration builder.
         """
-        http_filters = [
-            path_rewrite_filter(),
-            external_auth_filter(),
-            http_router_filter(),
-        ]
+        http_filters = [path_rewrite_filter()]
+        if cors_policy:
+            # CORS must run before ext_authz so a matching preflight OPTIONS
+            # request is answered locally instead of being rejected for
+            # missing credentials.
+            http_filters.append(cors_filter())
+        http_filters.extend([external_auth_filter(), http_router_filter()])
 
         routes = []
         configured_routes = sorted(self.routes.all(), key=lambda r: r.order)
@@ -176,7 +179,7 @@ class HTTPPort(UniqueNamedCommonModel, AuditableModel):
             "filter_chains": [
                 {
                     "filters": [
-                        network_manager_filter(http_filters=http_filters, routes=routes),
+                        network_manager_filter(http_filters=http_filters, routes=routes, cors_policy=cors_policy),
                     ]
                 }
             ],

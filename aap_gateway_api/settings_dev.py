@@ -35,8 +35,9 @@ try:
     LOGGING__handlers__console = '@merge {"()": "aap_gateway_api.settings_dev.ColorHandler"}'
 
 except ImportError as e:
-    # logutils is only used for colored logs in the dev environment
-    print(f"Failed library import, colors won't be in logs: {e}")
+    # logutils is only used for colored logs in the dev environment. Write to
+    # stderr so this note never contaminates command output that callers parse.
+    print(f"Failed library import, colors won't be in logs: {e}", file=sys.stderr)
 
 
 LOGGING__loggers__aap__level = 'DEBUG'

@@ -5,6 +5,7 @@ from ansible_base.feature_flags.models import AAPFlag
 from ansible_base.feature_flags.utils import create_initial_data as seed_feature_flags
 from django.conf import settings
 
+from aap_gateway_api.common.envoy import CORS_FILTER, CORS_POLICY_TYPE
 from aap_gateway_api.models.http_port import HTTPPort, is_ipv6_enabled
 
 
@@ -167,3 +168,53 @@ class TestHTTPPortGetXdsListenerConfig:
 
         # Verify HTTPS configuration is applied based on use_https setting
         assert ("transport_socket" in cfg["filter_chains"][0]) == expected_transport_socket_present
+
+    @pytest.mark.django_db
+    def test_get_xds_listener_config_with_cors_policy(self):
+        http_port = HTTPPort.objects.create(name="test-port", number=8080, use_https=False)
+        cors_policy = {
+            "allow_origin_string_match": [{"exact": "https://app.example.com"}],
+            "allow_methods": "*",
+            "allow_headers": "*",
+            "max_age": "600",
+            "allow_credentials": False,
+            "forward_not_matching_preflights": False,
+        }
+
+        with patch('aap_gateway_api.models.http_port.is_ipv6_enabled', return_value=True):
+            cfg = http_port.get_xds_listener_config(cors_policy=cors_policy)
+
+        http_connection_manager = cfg['filter_chains'][0]['filters'][0]['typed_config']
+        filter_names = [http_filter['name'] for http_filter in http_connection_manager['http_filters']]
+
+        assert filter_names.index(CORS_FILTER) < filter_names.index('envoy.filters.http.ext_authz')
+        virtual_host = http_connection_manager['route_config']['virtual_hosts'][0]
+        assert virtual_host['typed_per_filter_config'][CORS_FILTER] == {'@type': CORS_POLICY_TYPE, **cors_policy}
+        assert sorted(virtual_host['response_headers_to_remove']) == [
+            'access-control-allow-credentials',
+            'access-control-allow-headers',
+            'access-control-allow-methods',
+            'access-control-allow-origin',
+            'access-control-allow-private-network',
+            'access-control-expose-headers',
+            'access-control-max-age',
+        ]
+        assert virtual_host['response_headers_to_add'] == [
+            {'header': {'key': 'vary', 'value': 'Origin'}, 'append_action': 'APPEND_IF_EXISTS_OR_ADD'},
+        ]
+
+    @pytest.mark.django_db
+    def test_get_xds_listener_config_without_cors_policy(self):
+        http_port = HTTPPort.objects.create(name="test-port", number=8080, use_https=False)
+
+        with patch('aap_gateway_api.models.http_port.is_ipv6_enabled', return_value=True):
+            cfg = http_port.get_xds_listener_config()
+
+        http_connection_manager = cfg['filter_chains'][0]['filters'][0]['typed_config']
+        filter_names = [http_filter['name'] for http_filter in http_connection_manager['http_filters']]
+        virtual_host = http_connection_manager['route_config']['virtual_hosts'][0]
+
+        assert CORS_FILTER not in filter_names
+        assert 'typed_per_filter_config' not in virtual_host
+        assert 'response_headers_to_remove' not in virtual_host
+        assert 'response_headers_to_add' not in virtual_host
