@@ -102,6 +102,13 @@ def test_check_cors_origin(origin, expected_error):
         ("[?+]", None),
         ("[*+]", None),
         ("[[:alpha:]]", "POSIX character classes are not supported"),
+        (r"https://app\\u\.example\.com", None),
+        (r"[\b]", "\\b is not supported inside a character class"),
+        (r"\bword\b", None),
+        ("(" * 500 + ")" * 500, "Invalid regular expression"),
+        (r"[^a]{1000}", "expands to more than 10000"),
+        (r"[^a]{100}", None),
+        (r"[^a]{1000}[^b]{1000}\D{1000}", "expands to more than 10000"),
         (f"(?:[{''.join(chr(0x100 + i) for i in range(500))}]{{999}})", "expands to more than 10000"),
     ],
 )
@@ -200,7 +207,7 @@ def test_build_cors_policy_filters_before_capping(monkeypatch):
         "CORS_ALLOW_ALL_ORIGINS": False,
         "CORS_ALLOW_CREDENTIALS": False,
     }
-    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default: values.get(name, default))
+    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default, failures=None: values.get(name, default))
 
     policy = build_cors_policy()
 
@@ -215,7 +222,7 @@ def test_build_cors_policy_caps_valid_lists(monkeypatch, caplog):
         "CORS_ALLOW_ALL_ORIGINS": False,
         "CORS_ALLOW_CREDENTIALS": False,
     }
-    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default: values.get(name, default))
+    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default, failures=None: values.get(name, default))
 
     policy = build_cors_policy()
 
@@ -268,7 +275,7 @@ def test_build_cors_policy_skips_invalid_regexes(monkeypatch, caplog):
         "CORS_ALLOW_ALL_ORIGINS": False,
         "CORS_ALLOW_CREDENTIALS": False,
     }
-    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default: values.get(name, default))
+    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", lambda name, default, failures=None: values.get(name, default))
 
     policy = build_cors_policy()
 
@@ -350,3 +357,20 @@ def test_as_list_logs_dropped_non_string_entries(caplog):
     caplog.set_level(logging.WARNING, logger="aap.gateway.utils.cors")
     assert _as_list(["https://a.example.com", 42, None]) == ["https://a.example.com"]
     assert "Ignoring non-string entries" in caplog.text
+
+
+def test_build_cors_policy_keeps_last_policy_when_settings_read_fails(monkeypatch):
+    monkeypatch.setattr("aap_gateway_api.utils.cors._last_cors_policy", None)
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://good.example.com"]):
+        good_policy = build_cors_policy()
+
+    def _raise(name, default, failures=None):
+        if failures is not None:
+            failures.append(name)
+        return default
+
+    monkeypatch.setattr("aap_gateway_api.utils.cors._get_effective_setting", _raise)
+
+    assert build_cors_policy() == good_policy
+    assert build_cors_policy() == good_policy

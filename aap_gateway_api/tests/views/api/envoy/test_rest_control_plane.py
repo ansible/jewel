@@ -504,3 +504,24 @@ def test_lds_ignores_legacy_cache_entry(unauthenticated_api_client, full_service
     assert response.data.get("resources")
     assert cache.get(XDS_CACHE_KEY_LDS) == legacy_response
     assert cache.get(XDS_CACHE_KEY_LDS_V2)["fingerprint"]
+
+
+@pytest.mark.django_db
+def test_lds_cache_entry_has_ttl(monkeypatch, unauthenticated_api_client, full_service_hierarchy_controller):
+    """The v2 entry expires so an old pod's port change cannot pin it forever."""
+    from types import SimpleNamespace
+
+    from aap_gateway_api.views.api.envoy import rest_control_plane
+
+    calls = {}
+
+    def _set(key, value, timeout=None, **kwargs):
+        calls["timeout"] = timeout
+
+    fake_cache = SimpleNamespace(get=lambda key, default=None: None, set=_set, delete_many=lambda keys: None)
+    monkeypatch.setattr(rest_control_plane, "cache", fake_cache)
+
+    response = unauthenticated_api_client.post(reverse("lds"), data={})
+
+    assert response.status_code == 200
+    assert calls["timeout"] == rest_control_plane.XDS_LDS_CACHE_TIMEOUT

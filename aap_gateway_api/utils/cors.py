@@ -22,7 +22,7 @@ CORS_ALLOW_METHODS = "*"
 CORS_ALLOW_HEADERS = "*"
 
 
-def _get_effective_setting(name: str, default: Any) -> Any:
+def _get_effective_setting(name: str, default: Any, failures: Optional[list] = None) -> Any:
     """Read a preference, falling back to the Django setting.
 
     CORS is built while serving an xDS request. A corrupt preference, an
@@ -35,6 +35,8 @@ def _get_effective_setting(name: str, default: Any) -> Any:
         return getattr(settings, name, default)
     except Exception:
         logger.exception("Unable to read CORS preference %s; falling back to Django settings", name)
+        if failures is not None:
+            failures.append(name)
         return getattr(settings, name, default)
 
 
@@ -147,10 +149,14 @@ def build_cors_policy() -> Optional[dict]:
     Access-Control-* header stripping, which would fail open.
     """
     global _last_cors_policy
+    failures: list = []
     try:
-        policy = _build_cors_policy()
+        policy = _build_cors_policy(failures)
     except Exception:
         logger.critical("Unable to build the CORS policy; reusing the last successful policy", exc_info=True)
+        return _last_cors_policy
+    if policy is None and failures and _last_cors_policy is not None:
+        logger.critical("CORS settings could not be read; reusing the last successful policy")
         return _last_cors_policy
     _last_cors_policy = policy
     return policy
@@ -185,11 +191,11 @@ def _cap_matchers(matchers: list[dict], limit: int, description: str) -> list[di
     return matchers[:limit]
 
 
-def _build_cors_policy() -> Optional[dict]:
-    origins = _as_list(_get_effective_setting("CORS_ALLOWED_ORIGINS", []))
-    regexes = _as_list(_get_effective_setting("CORS_ALLOWED_ORIGIN_REGEXES", []))
-    allow_all = _as_bool(_get_effective_setting("CORS_ALLOW_ALL_ORIGINS", False)) or "*" in origins
-    allow_credentials = _as_bool(_get_effective_setting("CORS_ALLOW_CREDENTIALS", False))
+def _build_cors_policy(failures: Optional[list] = None) -> Optional[dict]:
+    origins = _as_list(_get_effective_setting("CORS_ALLOWED_ORIGINS", [], failures))
+    regexes = _as_list(_get_effective_setting("CORS_ALLOWED_ORIGIN_REGEXES", [], failures))
+    allow_all = _as_bool(_get_effective_setting("CORS_ALLOW_ALL_ORIGINS", False, failures)) or "*" in origins
+    allow_credentials = _as_bool(_get_effective_setting("CORS_ALLOW_CREDENTIALS", False, failures))
 
     if allow_all:
         matchers = [{"exact": "*"}]

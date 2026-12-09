@@ -53,6 +53,10 @@ XDS_CACHE_KEY_CDS = "xds:cds"
 XDS_CACHE_KEY_LDS = "xds:lds"
 XDS_CACHE_KEY_LDS_V2 = "xds:lds:v2"
 XDS_LDS_CACHE_KEYS = (XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2)
+# Older releases can only invalidate "xds:lds", so a port or route change they
+# commit during a rolling upgrade would leave the fingerprinted entry behind.
+# Bound that window with a TTL instead of adding a port lookup on every hit.
+XDS_LDS_CACHE_TIMEOUT = 60
 XDS_CACHE_KEY_SDS = "xds:sds"
 
 _LOGGED_PATH_MAX_LENGTH = 200
@@ -242,7 +246,11 @@ class ListenerDiscoverServiceView(XDSView):
         response_data = self.get_xds_response(Listener, listeners)
         # Only cache if we have resources; empty responses during bootstrap should not be cached
         if listeners:
-            cache.set(XDS_CACHE_KEY_LDS_V2, {"fingerprint": cors_fingerprint, "data": response_data})
+            cache.set(
+                XDS_CACHE_KEY_LDS_V2,
+                {"fingerprint": cors_fingerprint, "data": response_data},
+                timeout=XDS_LDS_CACHE_TIMEOUT,
+            )
         return Response(response_data)
 
 

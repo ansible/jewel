@@ -81,3 +81,14 @@ def test_cors_origins_save_validates_submitted_list_only():
 
     # The settings list is already at the cap; the submitted list is not.
     preference.validate(parsed)
+
+
+def test_list_save_ignores_non_string_settings_entries():
+    from django.test import override_settings
+
+    from aap_gateway_api.preferences.serializers import CORSOriginsSerializer
+
+    with override_settings(CORS_ALLOWED_ORIGINS=["https://a.example.com", {}]):
+        stored = CORSOriginsSerializer.to_db(["https://submitted.example.com"])
+
+    assert "https://submitted.example.com" in stored

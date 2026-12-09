@@ -189,6 +189,16 @@ def check_cors_origin(value: str) -> Optional[str]:
     return None
 
 
+def _cors_contains_unescaped(value: str, token: str) -> bool:
+    """Return True when token appears without an odd run of backslashes before it."""
+    index = value.find(token)
+    while index != -1:
+        if not _is_escaped(value, index):
+            return True
+        index = value.find(token, index + 1)
+    return False
+
+
 def _is_escaped(value: str, index: int) -> bool:
     """Return True when the character at index is escaped by a backslash."""
     backslashes = 0
@@ -204,14 +214,19 @@ def _cors_repeat_count(match: re.Match) -> int:
     return int(upper) if upper else int(match.group(1))
 
 
+CORS_NEGATED_CLASS_COST = 16
+
+
 def _cors_class_end(value: str, index: int) -> tuple[int, int]:
     """Return the index past a class and its estimated RE2 instruction cost.
 
     RE2 compiles roughly one instruction per byte range in a class, so a large
-    class is not a single atom. Count ranges and single characters.
+    class is not a single atom. Count ranges and single characters. A negated
+    class expands to many UTF-8 ranges, so give it a conservative floor.
     """
     index += 1
     length = len(value)
+    negated = index < length and value[index] == "^"
     cost = 0
     while index < length and value[index] != "]":
         if value[index] == "\\":
@@ -223,6 +238,8 @@ def _cors_class_end(value: str, index: int) -> tuple[int, int]:
         else:
             cost += 1
             index += 1
+    if negated:
+        cost = max(cost, CORS_NEGATED_CLASS_COST)
     return index + 1, max(cost, 1)
 
 
@@ -236,6 +253,28 @@ def _cors_group_repeat(value: str, index: int) -> tuple[int, int]:
     return 1, index
 
 
+def _cors_class_escape_error(value: str) -> Optional[str]:
+    """Reject escapes RE2 does not accept inside a character class."""
+    index = 0
+    length = len(value)
+    while index < length:
+        if value[index] == "\\":
+            index += 2
+            continue
+        if value[index] != "[":
+            index += 1
+            continue
+        end, _ = _cors_class_end(value, index)
+        body = value[index + 1 : end - 1]
+        position = body.find("b")
+        while position != -1:
+            if _is_escaped(body, position):
+                return f"\\b is not supported inside a character class; use \\x08. Got: {value}"
+            position = body.find("b", position + 1)
+        index = end
+    return None
+
+
 def _cors_pattern_tokens(value: str) -> list[tuple[str, int]]:
     """Split a pattern into atoms, groups, and repetition counts."""
     tokens = []
@@ -244,7 +283,7 @@ def _cors_pattern_tokens(value: str) -> list[tuple[str, int]]:
     while index < length:
         char = value[index]
         if char == "\\":
-            tokens.append(("atom", 1))
+            tokens.append(("atom", CORS_NEGATED_CLASS_COST if value[index + 1 : index + 2] in ("D", "S", "W") else 1))
             index += 2
         elif char == "[":
             index, cost = _cors_class_end(value, index)
@@ -363,11 +402,15 @@ def check_cors_regex(value: str) -> Optional[str]:
         return "The regular expression must not contain control characters."
 
     for pattern, reason in _CORS_UNSUPPORTED_REGEX_PATTERNS:
-        if pattern in value:
+        if _cors_contains_unescaped(value, pattern):
             return f"Unsupported regular expression construct: {reason}. Got: {value}"
 
     if _CORS_UNSUPPORTED_INLINE_FLAGS_RE.search(value):
         return f"Unsupported inline regular expression flags; supported flags are i, m, and s. Got: {value}"
+
+    class_escape_error = _cors_class_escape_error(value)
+    if class_escape_error:
+        return class_escape_error
 
     expansion_error = _cors_expansion_error(value)
     if expansion_error:
@@ -382,7 +425,7 @@ def check_cors_regex(value: str) -> Optional[str]:
 
     try:
         re.compile(value)
-    except re.error as e:
+    except (re.error, RecursionError) as e:
         return f"Invalid regular expression: {e}. Got: {value}"
 
     return None

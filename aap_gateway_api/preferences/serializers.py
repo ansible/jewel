@@ -122,7 +122,7 @@ class SettingsMergedListSerializer(JSONSerializer):
 
     @classmethod
     def to_db(cls, value, **kwargs):
-        setting_values = set(_setting_list(getattr(settings, cls.setting_name, [])))
+        setting_values = {item for item in _setting_list(getattr(settings, cls.setting_name, [])) if isinstance(item, str)}
         save_values = []
         seen_values = set()
         for item in value:
