@@ -57,7 +57,6 @@ def _isolate_xds_state():
             XDS_CACHE_KEY_SDS,
         ]
     )
-    yield
 
 
 @pytest.fixture

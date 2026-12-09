@@ -17,7 +17,6 @@ def _clear_xds_cache():
     from aap_gateway_api.views.api.envoy.rest_control_plane import XDS_CACHE_KEY_CDS, XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2, XDS_CACHE_KEY_SDS
 
     cache.delete_many([XDS_CACHE_KEY_CDS, XDS_CACHE_KEY_LDS, XDS_CACHE_KEY_LDS_V2, XDS_CACHE_KEY_SDS])
-    yield
 
 
 def _first_matching_route(routes, path):

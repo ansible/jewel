@@ -148,11 +148,12 @@ def build_cors_policy() -> Optional[dict]:
     """
     global _last_cors_policy
     try:
-        _last_cors_policy = _build_cors_policy()
+        policy = _build_cors_policy()
     except Exception:
         logger.critical("Unable to build the CORS policy; reusing the last successful policy", exc_info=True)
         return _last_cors_policy
-    return _last_cors_policy
+    _last_cors_policy = policy
+    return policy
 
 
 def _valid_origin_matchers(origins: list[str]) -> list[dict]:
