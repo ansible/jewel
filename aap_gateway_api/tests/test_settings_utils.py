@@ -417,3 +417,46 @@ class TestApiRootsBoolValidation:
 
         with pytest.raises(ValidationError):
             validated_settings.validators.validate()
+
+
+class TestTLSProtocolValidation:
+    """Downstream TLS protocol bounds must be valid and ordered."""
+
+    @pytest.fixture
+    def validated_settings(self):
+        return factory(
+            __name__,
+            "GATEWAY_TEST",
+            settings_files=["defaults.py", "settings_dev.py"],
+            validators=DYNACONF_VALIDATORS,
+        )
+
+    @pytest.mark.parametrize(
+        "minimum,maximum",
+        [
+            ("TLSv1_2", "TLSv1_2"),
+            ("TLSv1_2", "TLSv1_3"),
+            ("TLSv1_3", "TLSv1_3"),
+        ],
+    )
+    def test_valid_protocol_bounds(self, validated_settings, minimum, maximum):
+        validated_settings.set("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", minimum)
+        validated_settings.set("GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION", maximum)
+
+        validated_settings.validators.validate()
+
+    @pytest.mark.parametrize(
+        "minimum,maximum",
+        [
+            ("TLSv1_2", "TLSv1_1"),
+            ("TLSv1_3", "TLSv1_2"),
+            ("TLSv1_4", "TLSv1_3"),
+            ("TLSv1_2", "TLSv1_4"),
+        ],
+    )
+    def test_invalid_protocol_bounds(self, validated_settings, minimum, maximum):
+        validated_settings.set("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", minimum)
+        validated_settings.set("GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION", maximum)
+
+        with pytest.raises(ValidationError):
+            validated_settings.validators.validate()

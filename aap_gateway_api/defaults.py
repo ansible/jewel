@@ -156,6 +156,8 @@ GATEWAY_ACCESS_TOKEN_EXIPIRATION = 600
 GATEWAY_CERT_FILE = '/etc/ansible-automation-platform/gateway/gateway.crt'
 GATEWAY_KEY_FILE = '/etc/ansible-automation-platform/gateway/gateway.key'
 GATEWAY_PATH_REWRITE_SCRIPT_FILE = '/etc/envoy/envoy-path-rewrite.lua'
+GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION = 'TLSv1_2'
+GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION = 'TLSv1_3'
 
 GRPC_SERVER_AUTH_SERVICE_TIMEOUT = "10s"
 GRPC_SERVER_MAX_RECEIVE_MESSAGE_LENGTH = (2**20) * 20  # 20 MiB, formatted <1MiB> * <num_mib>

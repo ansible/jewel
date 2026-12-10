@@ -17,6 +17,27 @@ Fields:
 - `use_https`: secure this port with HTTPS.
 - `is_api_port`: indicates that this port will be used to serve all of the `/api/` paths (`/api/controller/`, `/api/gateway/`, etc.)
 
+### Downstream TLS
+
+HTTPS ports use the same explicit TLS protocol bounds for clients connecting to Envoy. By default,
+Gateway accepts TLS 1.2 and TLS 1.3. The bounds can be changed in the Django settings file or with
+a `GATEWAY_`-prefixed environment variable.
+
+| Setting | Default | Allowed values |
+|---|---|---|
+| `GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION` | `TLSv1_2` | `TLSv1_2`, `TLSv1_3` |
+| `GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION` | `TLSv1_3` | `TLSv1_2`, `TLSv1_3` |
+
+```bash
+export GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION=TLSv1_3
+export GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION=TLSv1_3
+```
+
+```python
+GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION = "TLSv1_2"
+GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION = "TLSv1_3"
+```
+
 ## Service Clusters
 
 Clusters are a logical grouping of nodes that represent a specific service. 
