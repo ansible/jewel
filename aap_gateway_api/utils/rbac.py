@@ -3,10 +3,11 @@ import functools
 from ansible_base.rbac import permission_registry
 from ansible_base.rbac.models import RoleUserAssignment
 from ansible_base.rbac.policies import can_view_all_users
+from ansible_base.rbac.triggers import dab_rbac_assignments_created
 from django.apps import apps
 from django.conf import settings
 from django.db.models import QuerySet
-from django.db.models.signals import post_delete, post_save
+from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
 from aap_gateway_api.models import User
@@ -19,12 +20,38 @@ def get_platform_auditor_role():
     return RoleDefinition.objects.managed.platform_auditor
 
 
-@receiver(post_save, sender=RoleUserAssignment)
+@receiver(dab_rbac_assignments_created)
+def invalidate_jwt_cache_on_bulk_assignment(sender, assignments, **kwargs):
+    """
+    Invalidate the JWT cache for users granted a direct role via the bulk pipeline.
+
+    DAB fires ``dab_rbac_assignments_created`` once per bulk-assignment batch (every
+    grant path, including the JWT/SSO claims path ``save_user_claims`` and global
+    roles). The batch's ``assignments`` may mix ``RoleUserAssignment`` and
+    ``RoleTeamAssignment`` instances; only direct user assignments change a user's
+    ``claims_hash``, so ``RoleTeamAssignment`` entries are ignored. This replaces the
+    former per-row ``post_save`` receiver ahead of DAB removing its ``_fire_post_save``
+    shim.
+    """
+    from aap_gateway_api.utils.jwt_cache import invalidate_cached_jwt
+
+    user_ids = {assignment.user_id for assignment in assignments if isinstance(assignment, RoleUserAssignment)}
+    if not user_ids:
+        return
+
+    for user in User.objects.filter(pk__in=user_ids):
+        invalidate_cached_jwt(user)
+
+
 @receiver(post_delete, sender=RoleUserAssignment)
 def invalidate_jwt_cache_on_role_change(sender, instance, **kwargs):
     """
-    Invalidate the JWT cache when a user's role assignment changes.
-    This function is called when a role is assigned to or removed from a user.
+    Invalidate the JWT cache when a user's role assignment is removed.
+
+    The removal path still fires the native ``post_delete`` signal under
+    ``QuerySet.delete()`` and is unaffected by the DAB ``_fire_post_save`` shim
+    removal, so it is left on the native signal (only the create/grant path migrated
+    to the bulk signal).
     """
     from aap_gateway_api.utils.jwt_cache import invalidate_cached_jwt
 
