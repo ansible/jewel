@@ -74,11 +74,15 @@ def _count_log_records(caplog, func, *args, **kwargs):
 
 
 def _measure_time(func, *args, iterations=_TIMING_ITERATIONS, **kwargs):
-    """Run func `iterations` times and return total elapsed seconds."""
-    start = time.perf_counter()
+    """Run func `iterations` times and return total process CPU seconds.
+
+    Process CPU time avoids wall-clock scheduling noise from other pytest-xdist
+    processes while preserving the relative cost of work done by the claims code.
+    """
+    start = time.process_time()
     for _ in range(iterations):
         func(*args, **kwargs)
-    return time.perf_counter() - start
+    return time.process_time() - start
 
 
 class TestInOperatorScaling:
