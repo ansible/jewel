@@ -134,6 +134,30 @@ class TestWorkloadIdentityTokensValidation:
         assert "claims" in response.data
 
 
+def test_workload_token_kid_matches_jwks(
+    controller_service_client: APIClient,
+    admin_api_client: APIClient,
+    wit_url: str,
+    valid_payload: dict[str, object],
+    ensure_jwt_keys: str,
+) -> None:
+    """Verify the workload JWT identifies its published signing key."""
+    response = controller_service_client.post(wit_url, valid_payload, format="json")
+    assert response.status_code == status.HTTP_200_OK
+
+    token = response.data["jwt"]
+    header = jwt.get_unverified_header(token)
+    assert header.get("kid"), "Workload JWT must identify its signing key"
+
+    jwks_response = admin_api_client.get(get_relative_url("oauth2_provider:jwks-info"))
+    assert jwks_response.status_code == status.HTTP_200_OK
+    matching_keys = [key for key in jwks_response.json()["keys"] if key.get("kid") == header["kid"]]
+    assert len(matching_keys) == 1
+
+    claims = jwt.decode(token, jwt.PyJWK.from_dict(matching_keys[0]).key, algorithms=["RS256"], audience=valid_payload["audience"])
+    assert claims["aap_controller_job_name"] == "test-job"
+
+
 class TestWorkloadIdentityTokensJWTGeneration:
     """Tests for JWT generation and content."""
 

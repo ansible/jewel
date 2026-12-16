@@ -7,6 +7,7 @@ from ansible_base.lib.logging import log_auth_event, log_auth_warning
 from ansible_base.lib.utils.response import get_fully_qualified_url
 from ansible_base.lib.utils.views.ansible_base import AnsibleBaseView
 from ansible_base.lib.workload_identity import SCOPE_REGISTRY, AutomationControllerJobScope
+from jwcrypto import jwk
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -132,7 +133,8 @@ class WorkloadIdentityTokensView(AnsibleBaseView):
         }
 
         # WIT API issues a JWT with the RS256 algorithm, signed by the aap-gateway private key get_jwt_rsa_key
-        signed_jwt = jwt.encode({**workload_claims, **jwt_default_claims}, gw_private_key, algorithm="RS256")
+        kid = jwk.JWK.from_pem(gw_private_key.encode("utf8")).thumbprint()
+        signed_jwt = jwt.encode({**workload_claims, **jwt_default_claims}, gw_private_key, algorithm="RS256", headers={"kid": kid})
 
         log_auth_event(
             f"Workload identity token issued to user '{request.user}' for scope '{scope}': "
