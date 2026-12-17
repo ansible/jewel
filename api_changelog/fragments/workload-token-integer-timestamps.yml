@@ -1,0 +1,11 @@
+---
+title: Whole-second timestamps in workload identity tokens
+type:
+  - fixed
+breaking: false
+summary: >-
+  Workload identity JWTs now set the iat and exp claims to whole seconds.
+  The claims were previously floating-point values, which some OIDC token
+  exchangers (including Google Cloud's Security Token Service) reject,
+  breaking workload identity federation with those providers. Token
+  lifetimes are unchanged.
