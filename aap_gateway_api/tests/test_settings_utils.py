@@ -417,3 +417,79 @@ class TestApiRootsBoolValidation:
 
         with pytest.raises(ValidationError):
             validated_settings.validators.validate()
+
+
+class TestTLSProtocolValidation:
+    """Downstream TLS protocol bounds must be valid and ordered."""
+
+    @pytest.fixture
+    def validated_settings(self):
+        return factory(
+            __name__,
+            "GATEWAY",
+            settings_files=["defaults.py", "settings_dev.py"],
+            validators=DYNACONF_VALIDATORS,
+        )
+
+    @pytest.mark.parametrize(
+        "minimum,maximum",
+        [
+            ("TLSv1_2", "TLSv1_2"),
+            ("TLSv1_2", "TLSv1_3"),
+            ("TLSv1_3", "TLSv1_3"),
+        ],
+    )
+    def test_valid_environment_protocol_bounds(self, validated_settings, monkeypatch, minimum, maximum):
+        monkeypatch.setenv("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", minimum)
+        monkeypatch.setenv("GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION", maximum)
+        load_envvars(validated_settings)
+
+        assert validated_settings.TLS_MINIMUM_PROTOCOL_VERSION == minimum
+        assert validated_settings.TLS_MAXIMUM_PROTOCOL_VERSION == maximum
+        validated_settings.validators.validate()
+
+    @pytest.mark.parametrize(
+        "minimum,maximum",
+        [
+            ("TLSv1_4", "TLSv1_3"),
+            ("TLSv1_2", "TLSv1_1"),
+            ("TLSv1_3", "TLSv1_2"),
+        ],
+    )
+    def test_invalid_environment_protocol_bounds(self, validated_settings, monkeypatch, minimum, maximum):
+        monkeypatch.setenv("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", minimum)
+        monkeypatch.setenv("GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION", maximum)
+        load_envvars(validated_settings)
+
+        with pytest.raises(ValidationError):
+            validated_settings.validators.validate()
+
+    @pytest.mark.parametrize(
+        "minimum,maximum",
+        [
+            ("TLSv1_2", "TLSv1_2"),
+            ("TLSv1_2", "TLSv1_3"),
+            ("TLSv1_3", "TLSv1_3"),
+        ],
+    )
+    def test_valid_protocol_bounds(self, validated_settings, minimum, maximum):
+        validated_settings.set("TLS_MINIMUM_PROTOCOL_VERSION", minimum)
+        validated_settings.set("TLS_MAXIMUM_PROTOCOL_VERSION", maximum)
+
+        validated_settings.validators.validate()
+
+    @pytest.mark.parametrize(
+        "minimum,maximum",
+        [
+            ("TLSv1_2", "TLSv1_1"),
+            ("TLSv1_3", "TLSv1_2"),
+            ("TLSv1_4", "TLSv1_3"),
+            ("TLSv1_2", "TLSv1_4"),
+        ],
+    )
+    def test_invalid_protocol_bounds(self, validated_settings, minimum, maximum):
+        validated_settings.set("TLS_MINIMUM_PROTOCOL_VERSION", minimum)
+        validated_settings.set("TLS_MAXIMUM_PROTOCOL_VERSION", maximum)
+
+        with pytest.raises(ValidationError):
+            validated_settings.validators.validate()
