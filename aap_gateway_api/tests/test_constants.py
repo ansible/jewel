@@ -79,8 +79,8 @@ class TestXdsConfigsUseConstants:
     def configure_transport_socket_settings(self, mock_settings):
         mock_settings.GATEWAY_CERT_FILE = "/tmp/cert.pem"
         mock_settings.GATEWAY_KEY_FILE = "/tmp/key.pem"
-        mock_settings.GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION = "TLSv1_2"
-        mock_settings.GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION = "TLSv1_3"
+        mock_settings.TLS_MINIMUM_PROTOCOL_VERSION = "TLSv1_2"
+        mock_settings.TLS_MAXIMUM_PROTOCOL_VERSION = "TLSv1_3"
         mock_settings.SDS_CLUSTER_NAMES = ["sds_cluster"]
         mock_settings.SDS_REFRESH_DELAY_PROTOBUF_DURATION = "30s"
 
@@ -137,10 +137,10 @@ class TestXdsConfigsUseConstants:
     )
     @patch("aap_gateway_api.utils.xds_configs.default_backend")
     @patch("aap_gateway_api.utils.xds_configs.settings")
-    def test_transport_socket_uses_configured_tls_protocol_bounds(self, mock_settings, mock_default_backend, minimum, maximum):
+    def test_transport_socket_uses_configured_tls_protocol_bounds_in_fips_mode(self, mock_settings, mock_default_backend, minimum, maximum):
         self.configure_transport_socket_settings(mock_settings)
-        mock_settings.GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION = minimum
-        mock_settings.GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION = maximum
+        mock_settings.TLS_MINIMUM_PROTOCOL_VERSION = minimum
+        mock_settings.TLS_MAXIMUM_PROTOCOL_VERSION = maximum
         fake_backend = MagicMock()
         fake_backend._fips_enabled = True
         mock_default_backend.return_value = fake_backend

@@ -18,12 +18,12 @@ _TLS_PROTOCOL_VERSIONS = ('TLSv1_2', 'TLSv1_3')
 # setting. Validate the type so unsupported values fail loudly.
 DYNACONF_VALIDATORS = [
     Validator("API_ROOTS_REQUIRE_AUTHENTICATION", is_type_of=bool),
-    Validator("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", is_type_of=str, is_in=_TLS_PROTOCOL_VERSIONS),
-    Validator("GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION", is_type_of=str, is_in=_TLS_PROTOCOL_VERSIONS),
+    Validator("TLS_MINIMUM_PROTOCOL_VERSION", is_type_of=str, is_in=_TLS_PROTOCOL_VERSIONS),
+    Validator("TLS_MAXIMUM_PROTOCOL_VERSION", is_type_of=str, is_in=_TLS_PROTOCOL_VERSIONS),
     Validator(
-        "GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION",
+        "TLS_MAXIMUM_PROTOCOL_VERSION",
         condition=lambda value: value != "TLSv1_2",
-        when=Validator("GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION", condition=lambda value: value == "TLSv1_3"),
+        when=Validator("TLS_MINIMUM_PROTOCOL_VERSION", condition=lambda value: value == "TLSv1_3"),
     ),
 ]
 

@@ -163,8 +163,8 @@ def transport_socket():
                     "sds_config": _rest_sds_config(),
                 },
                 "tls_params": {
-                    "tls_minimum_protocol_version": settings.GATEWAY_TLS_MINIMUM_PROTOCOL_VERSION,
-                    "tls_maximum_protocol_version": settings.GATEWAY_TLS_MAXIMUM_PROTOCOL_VERSION,
+                    "tls_minimum_protocol_version": settings.TLS_MINIMUM_PROTOCOL_VERSION,
+                    "tls_maximum_protocol_version": settings.TLS_MAXIMUM_PROTOCOL_VERSION,
                 },
             },
         },
