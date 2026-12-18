@@ -14,6 +14,7 @@ from aap_gateway_api.models import ServiceAPIRoute
 
 # aap-gateway imports
 from aap_gateway_api.models.service_type import service_type_to_api_slug
+from aap_gateway_api.utils.rbac import is_global_role
 from aap_gateway_api.utils.resources_client import GWResourceAPIClient
 
 from .common import ResourceAllClientMixin, ResourceAPIUpdateMixin
@@ -81,7 +82,7 @@ class GatewayRoleTeamAssignmentSerializer(RoleTeamAssignmentSerializer):
         # Get the role_definition being assigned
         role_definition = attrs.get('role_definition')
 
-        if role_definition and (role_definition.content_type is None):
+        if role_definition and is_global_role(role_definition):
             # Check if all permissions for this role are in the galaxy service
             non_galaxy_permissions = []
 
@@ -117,7 +118,7 @@ class AssignmentSyncMixin(ResourceAllClientMixin):
         Return True in the case of a component-specific role_definition.
         This basically only applies to object-level roles.
         """
-        if (role_definition is None) or (role_definition.content_type is None):
+        if (role_definition is None) or is_global_role(role_definition):
             # System roles are used by galaxy_ng now, but are not object-level
             # so they are still owned by Gateway
             return True

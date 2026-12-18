@@ -1,5 +1,5 @@
 import logging
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from typing import Dict, List, Tuple
 
 from ansible_base.lib.utils.settings import get_setting
@@ -80,6 +80,10 @@ class Command(
 
     There is no option to control merging of users, because users are never migrated.
     The exception is that the provided --username, which will be merged."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.skip_counters = Counter()
 
     def add_arguments(self, parser) -> None:
         """

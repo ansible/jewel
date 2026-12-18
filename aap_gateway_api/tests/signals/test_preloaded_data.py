@@ -1,10 +1,15 @@
+from io import StringIO
 from unittest import mock
 
 import pytest
+from ansible_base.rbac.models import RoleDefinition
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
 
 from aap_gateway_api.models import Organization, Preference, ServiceType
+from aap_gateway_api.signals.assignment_repairs import repair_imported_assignment_uuids
+from aap_gateway_api.signals.migration_utils import get_rollback_migration
 from aap_gateway_api.signals.preloaded_data import (
-    _is_rollback,
     _run_preload_function,
     create_default_organization,
     create_preload_data,
@@ -71,6 +76,21 @@ class TestCreatePreloadedData:
         assert (system_user.pk, system_user.managed, system_user.password, system_user.modified) == first_state, (
             "Managed system user state should remain unchanged"
         )
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize('actor_fixture', ['admin_user', 'team'])
+    def test_noop_migrate_repairs_existing_assignment(self, actor_fixture, request, organization):
+        actor = request.getfixturevalue(actor_fixture)
+        role = RoleDefinition.objects.get(name='Organization Member')
+        assignment = role.give_permission(actor, organization)
+        type(assignment).objects.filter(pk=assignment.pk).update(object_ansible_id=None)
+
+        for _ in range(2):
+            output = StringIO()
+            call_command('migrate', interactive=False, stdout=output)
+            assert 'No migrations to apply' in output.getvalue()
+            assignment.refresh_from_db()
+            assert assignment.object_ansible_id == organization.resource.ansible_id
 
     @pytest.mark.django_db
     def test_immediate_return_if_no_plan(self):
@@ -257,32 +277,17 @@ class TestCreatePreloadedData:
             remove_stale_shared_content_types()
 
 
-class TestIsRollback:
-    def test_returns_true_when_rolled_back(self, expected_log):
+class TestGetRollbackMigration:
+    def test_returns_first_rolled_back_migration(self):
         plan = [('0001_initial', False), ('0002_auto', True)]
-        with expected_log(
-            'aap_gateway_api.signals.preloaded_data.logger',
-            'debug',
-            'We are rolling back migration',
-        ):
-            assert _is_rollback(plan, verbosity=1) is True
+        assert '0002_auto' == get_rollback_migration(plan)
 
-    def test_returns_false_when_not_rolled_back(self):
+    def test_returns_none_when_not_rolled_back(self):
         plan = [('0001_initial', False), ('0002_auto', False)]
-        assert _is_rollback(plan, verbosity=1) is False
+        assert get_rollback_migration(plan) is None
 
-    def test_returns_false_for_empty_plan(self):
-        assert _is_rollback([], verbosity=1) is False
-
-    def test_no_log_when_verbosity_zero(self, expected_log):
-        plan = [('0001_initial', True)]
-        with expected_log(
-            'aap_gateway_api.signals.preloaded_data.logger',
-            'debug',
-            'We are rolling back migration',
-            assert_not_called=True,
-        ):
-            assert _is_rollback(plan, verbosity=0) is True
+    def test_returns_none_for_empty_plan(self):
+        assert get_rollback_migration([]) is None
 
 
 class TestRunPreloadFunction:
@@ -331,3 +336,60 @@ class TestRunPreloadFunction:
         func.__name__ = 'create_default_organization'
         with expected_log('aap_gateway_api.signals.preloaded_data.logger', 'exception', 'Failed to'):
             _run_preload_function(func, verbosity=2)
+
+
+class TestRepairAssignmentResourceIds:
+    """The migrate-time backfill that heals assignment rows written NULL by
+    the pre-fix importer (the highest-severity customer scenario)."""
+
+    @pytest.mark.django_db
+    def test_migrate_repairs_missing_object_ansible_id(self, expected_log):
+        """Rows written NULL are healed by a plain migrate invocation, and the
+        repair is visible in the log as a support-facing marker."""
+        from ansible_base.rbac.models import DABContentType, RoleDefinition, RoleUserAssignment
+
+        org = Organization.objects.create(name="repair-test-org")
+        user = get_user_model().objects.create(username="repair-test-user")
+        ct = DABContentType.objects.get_for_model(Organization)
+        rd, _ = RoleDefinition.objects.get_or_create(name="Test Repair Org Role", defaults={"managed": False, "content_type": ct})
+        assignment = rd.give_permission(user, org)
+        RoleUserAssignment.objects.filter(pk=assignment.pk).update(object_ansible_id=None)
+
+        with expected_log(
+            'aap_gateway_api.signals.assignment_repairs.logger',
+            'info',
+            # logger.info is called with lazy % formatting, so match the template
+            'Backfilled object_ansible_id on %d role assignment rows during migrate',
+        ):
+            call_command("migrate", verbosity=1, interactive=False)
+
+        assignment.refresh_from_db()
+        assert assignment.object_ansible_id == org.resource.ansible_id
+
+    @pytest.mark.django_db
+    def test_no_repair_log_without_null_rows(self, expected_log):
+        """A clean database logs no repair marker."""
+        from django.apps import apps as global_apps
+
+        with expected_log(
+            'aap_gateway_api.signals.assignment_repairs.logger',
+            'info',
+            'Backfilled',
+            assert_not_called=True,
+        ):
+            repair_imported_assignment_uuids(apps=global_apps, using=None, verbosity=1, plan=[])
+
+    def test_repair_skipped_logs_debug_when_field_missing(self, expected_log):
+        """When the installed schema predates object_ansible_id the repair is a
+        logged no-op instead of a silent one."""
+
+        class FakeApps:
+            def get_model(self, app_label, model_name):
+                raise LookupError(f"No model {app_label}.{model_name}")
+
+        with expected_log(
+            'aap_gateway_api.signals.assignment_repairs.logger',
+            'debug',
+            'skipping role assignment UUID repair',
+        ):
+            repair_imported_assignment_uuids(apps=FakeApps(), using=None, verbosity=1, plan=[])
