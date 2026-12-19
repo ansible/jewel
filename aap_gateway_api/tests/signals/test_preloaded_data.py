@@ -426,4 +426,4 @@ class TestRepairAssignmentResourceIds:
             def get_model(self, app_label, model_name):
                 return FakeModel()
 
-        assert _count_assignments_missing_object_ansible_id(FakeApps(), None) == 0
+        assert 0 == _count_assignments_missing_object_ansible_id(FakeApps(), None)
