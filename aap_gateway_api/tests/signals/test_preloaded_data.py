@@ -393,3 +393,37 @@ class TestRepairAssignmentResourceIds:
             'skipping role assignment UUID repair',
         ):
             repair_imported_assignment_uuids(apps=FakeApps(), using=None, verbosity=1, plan=[])
+
+    def test_repair_skipped_logs_debug_when_rolling_back(self, expected_log):
+        """Rollback migrations do not run the assignment UUID backfill."""
+        from django.apps import apps as global_apps
+
+        with expected_log(
+            'aap_gateway_api.signals.assignment_repairs.logger',
+            'debug',
+            'no need to repair assignments',
+        ):
+            repair_imported_assignment_uuids(apps=global_apps, using=None, verbosity=1, plan=[('0001_initial', True)])
+
+    def test_repair_returns_without_apps(self):
+        """A post-migrate signal without historical models cannot perform repair."""
+        assert repair_imported_assignment_uuids(verbosity=1, plan=[]) is None
+
+    def test_count_skips_assignment_models_without_uuid_field(self):
+        """The count helper ignores assignment models from older DAB schemas."""
+        from django.core.exceptions import FieldDoesNotExist
+
+        from aap_gateway_api.signals.assignment_repairs import _count_assignments_missing_object_ansible_id
+
+        class FakeMeta:
+            def get_field(self, field_name):
+                raise FieldDoesNotExist(field_name)
+
+        class FakeModel:
+            _meta = FakeMeta()
+
+        class FakeApps:
+            def get_model(self, app_label, model_name):
+                return FakeModel()
+
+        assert _count_assignments_missing_object_ansible_id(FakeApps(), None) == 0
