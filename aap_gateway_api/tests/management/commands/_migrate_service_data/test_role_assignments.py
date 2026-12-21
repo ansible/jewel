@@ -11,6 +11,7 @@ one RBAC recomputation pass per service after all pages are written.
 """
 
 import uuid
+from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -532,6 +533,24 @@ class TestMigrateRoleAssignments:
         mock_team_roles.assert_called_once()
         mock_recompute.assert_called_once()
 
+    def test_pending_roles_reload_and_clear_on_successful_rerun(self):
+        """Reruns rebuild roles left pending after a previous failed rebuild."""
+        cmd = self._make_cmd()
+        service_slug = "retry-rbac-rebuild"
+        CursorStore.clear_pending_role_ids(service_slug)
+        CursorStore.record_pending_role_ids(service_slug, {101})
+
+        with (
+            patch.object(cmd, "_paginate_and_create", return_value=0),
+            patch(f"{MODULE_PATH}.compute_team_member_roles"),
+            patch(f"{MODULE_PATH}.recompute_role_evaluations") as mock_recompute,
+        ):
+            cmd.migrate_role_assignments(service_slug, "controller")
+
+        mock_recompute.assert_called_once()
+        assert cmd._object_roles_to_recompute == {101}
+        assert CursorStore.load_pending_role_ids(service_slug) == set()
+
     def test_no_rbac_rebuild_without_assignments(self):
         """A service with nothing to write skips the rebuild entirely."""
         cmd = self._make_cmd()
@@ -544,20 +563,23 @@ class TestMigrateRoleAssignments:
 
         mock_team_roles.assert_not_called()
 
-    def test_failed_rbac_rebuild_logs_stale_evaluations_without_raising(self):
-        """A failed rebuild reports stale evaluations without masking the migration result."""
+    def test_failed_rbac_rebuild_retains_pending_roles_and_raises(self):
+        """A failed rebuild keeps retryable work and fails the service."""
         cmd = self._make_cmd()
+        service_slug = "failed-rbac-rebuild"
         cmd._object_roles_to_recompute = {101}
 
         with (
             patch(f"{MODULE_PATH}.compute_team_member_roles"),
             patch(f"{MODULE_PATH}.recompute_role_evaluations", side_effect=Exception("boom")),
         ):
-            cmd._recompute_rbac_state(3)
+            with pytest.raises(RuntimeError, match=f"RBAC cache rebuild failed for {service_slug}"):
+                cmd._recompute_rbac_state(service_slug, 3)
 
         errors = [c[0][0] for c in cmd.stderr.write.call_args_list if "RBAC cache rebuild failed" in c[0][0]]
         assert errors
         assert "role evaluations may remain stale until a subsequent RBAC recomputation succeeds" in errors[0]
+        assert CursorStore.load_pending_role_ids(service_slug) == {101}
 
     def test_cursor_store_receives_log_fn(self):
         """CursorStore is instantiated with log_fn=cmd._log."""
@@ -1326,6 +1348,32 @@ class TestBulkResolveAndCreatePage:
         assert len(created) == 3
         assert cmd.skip_counters["rejected by RBAC pipeline"] == 2
 
+    def test_rejection_splitting_persists_roles_from_successful_split(self):
+        """Successful split writes remain retryable when a later split fails."""
+        cmd = self._make_cmd()
+        cmd.skip_counters = Counter()
+        cmd._pending_role_rebuild_service_slug = "split-retry"
+        grants = [
+            PermissionGrant(SimpleNamespace(name="role-0"), Mock(), Mock()),
+            PermissionGrant(SimpleNamespace(name="role-1"), Mock(), Mock()),
+        ]
+
+        def fake_bulk(**kwargs):
+            permissions = kwargs["user_permissions"]
+            if len(permissions) == 2:
+                raise ValidationError("split the batch")
+            if permissions[0][0].name == "role-0":
+                kwargs["affected_role_ids"].update({11})
+                return [Mock(pk=1, object_role_id=11, created=timezone.now())]
+            raise RuntimeError("database write failed")
+
+        with patch(PIPELINE_PATH, side_effect=fake_bulk):
+            with pytest.raises(RuntimeError, match="database write failed"):
+                cmd._grant_permissions_with_rejection_splitting(grants, "user_permissions", "user")
+
+        assert cmd._object_roles_to_recompute == {11}
+        assert CursorStore.load_pending_role_ids("split-retry") == {11}
+
     def test_pipeline_write_defers_recomputation(self):
         """Pages write with recompute=False and accumulate object roles for
         the single final recomputation pass."""
@@ -1333,7 +1381,11 @@ class TestBulkResolveAndCreatePage:
         row = Mock(pk=1, object_role_id=55)
         candidate = AssignmentCandidate(Mock(content_type=Mock()), Mock(), "42", None, "u1", "actor", "obj")
 
-        with patch(PIPELINE_PATH, side_effect=lambda **kwargs: [Mock(pk=row.pk, object_role_id=row.object_role_id, created=timezone.now())]) as mock_pipeline:
+        def fake_bulk(**kwargs):
+            kwargs["affected_role_ids"].update({row.object_role_id})
+            return [Mock(pk=row.pk, object_role_id=row.object_role_id, created=timezone.now())]
+
+        with patch(PIPELINE_PATH, side_effect=fake_bulk) as mock_pipeline:
             created = cmd._bulk_create_object_assignments_via_dab([candidate], "user")
 
         assert created == 1

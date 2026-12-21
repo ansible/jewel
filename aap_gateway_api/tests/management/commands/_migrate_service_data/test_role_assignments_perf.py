@@ -240,7 +240,7 @@ def test_distinct_target_page_query_budget():
 
     with CaptureQueriesContext(connection) as queries:
         created = cmd._paginate_and_create(fake_list, "user", [], cursor)
-        cmd._recompute_rbac_state(created)
+        cmd._recompute_rbac_state("perf-distinct", created)
 
     assert created == page_size
     # Composition: ~30 queries for the page write itself, plus the single
@@ -292,7 +292,7 @@ def test_recompute_runs_once_regardless_of_page_count():
             CaptureQueriesContext(connection) as queries,
         ):
             created = cmd._paginate_and_create(fake_list, "user", [], cursor)
-            cmd._recompute_rbac_state(created)
+            cmd._recompute_rbac_state(f"perf-cadence-{tag}", created)
         return created, len(queries), mock_give, mock_team_roles, mock_recompute
 
     created_2p, queries_2p, give_2p, team_2p, eval_2p = run("two-page", page_size=100)

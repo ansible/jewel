@@ -129,13 +129,19 @@ class RoleAssignmentsMixin:
     A page flows from source payloads through role/actor/target resolution,
     then candidate materialization, and finally DAB permission grants. Hosts
     provide ``client``, ``BIG_PAGE_FILTERS``, and ``_log``; this mixin owns
-    ``skip_counters`` and the deferred ``_object_roles_to_recompute`` set.
+    ``skip_counters`` and the durable ``_object_roles_to_recompute`` set.
     """
 
     def _skip_assignment(self, reason: str, message: str) -> None:
         """Record and warn about one assignment that cannot be imported."""
         self.skip_counters[reason] += 1
         self._log(message, logging.WARNING)
+
+    def _persist_new_pending_role_ids(self, role_ids: set) -> None:
+        """Persist newly accumulated rebuild work for the active service."""
+        service_slug = getattr(self, '_pending_role_rebuild_service_slug', None)
+        if service_slug is not None and role_ids:
+            CursorStore.record_pending_role_ids(service_slug, role_ids)
 
     @staticmethod
     def _get_role_definitions_to_exclude(service_type: str) -> List[str]:
@@ -783,7 +789,7 @@ class RoleAssignmentsMixin:
         The writer is invoked with ``recompute=False``: its per-call RBAC
         recomputation expands ancestor and descendent roles per call, so
         running it once per page would redo work for roles shared across
-        pages, growing superlinearly with page count. The touched object
+        pages, growing superlinearly with page count. The affected object
         roles accumulate on ``_object_roles_to_recompute`` and
         ``migrate_role_assignments`` runs a single recomputation pass per
         service once all pages are written.
@@ -818,10 +824,6 @@ class RoleAssignmentsMixin:
         persisted_assignments = self._grant_permissions_with_rejection_splitting(permission_grants, permissions_field, assignment_type)
         created_assignments = [assignment for assignment in persisted_assignments if assignment.created >= created_after]
 
-        if not hasattr(self, '_object_roles_to_recompute'):
-            self._object_roles_to_recompute = set()
-        self._object_roles_to_recompute.update(assignment.object_role_id for assignment in created_assignments if assignment.object_role_id)
-
         if payload_object_ansible_ids:
             self._fill_missing_object_ansible_ids(persisted_assignments, payload_object_ansible_ids, assignment_type)
         return len(created_assignments)
@@ -840,9 +842,23 @@ class RoleAssignmentsMixin:
         for everything that is valid. DAB returns only newly created
         assignments; idempotent grants are omitted from the result.
         """
+        if not hasattr(self, '_object_roles_to_recompute'):
+            self._object_roles_to_recompute = set()
+        role_ids_before_call = set(self._object_roles_to_recompute)
+
         try:
             pipeline_permissions = [permission_grant.as_pipeline_tuple() for permission_grant in permission_grants]
-            return list(bulk_give_permissions(**{permissions_field: pipeline_permissions, 'recompute': False}))
+            created_assignments = list(
+                bulk_give_permissions(
+                    **{
+                        permissions_field: pipeline_permissions,
+                        'recompute': False,
+                        'affected_role_ids': self._object_roles_to_recompute,
+                    }
+                )
+            )
+            self._persist_new_pending_role_ids(self._object_roles_to_recompute - role_ids_before_call)
+            return created_assignments
         except ValidationError as exc:
             if len(permission_grants) == 1:
                 self._skip_assignment(
@@ -871,7 +887,8 @@ class RoleAssignmentsMixin:
         roles_to_exclude = self._get_role_definitions_to_exclude(service_type_name)
 
         self.skip_counters = Counter()
-        self._object_roles_to_recompute = set()
+        self._pending_role_rebuild_service_slug = service_slug
+        self._object_roles_to_recompute = CursorStore.load_pending_role_ids(service_slug)
         total_created = 0
         try:
             for assignment_type in ('user', 'team'):
@@ -881,7 +898,7 @@ class RoleAssignmentsMixin:
                 total_created += created
                 self._log(f"  {assignment_type}: {created} assignments created", logging.INFO)
         finally:
-            self._recompute_rbac_state(total_created)
+            self._recompute_rbac_state(service_slug, total_created)
 
         total_skipped = sum(self.skip_counters.values())
         if total_skipped:
@@ -890,7 +907,7 @@ class RoleAssignmentsMixin:
 
         self._log(f"Role assignment migration for {service_slug} completed ({total_created} total created)", logging.INFO)
 
-    def _recompute_rbac_state(self, total_created: int) -> None:
+    def _recompute_rbac_state(self, service_slug: str, total_created: int) -> None:
         """Run the deferred RBAC recomputation for one service's assignments.
 
         Assignment writes deferred their recomputation (recompute=False) so
@@ -903,14 +920,17 @@ class RoleAssignmentsMixin:
         if not object_role_ids:
             return
         try:
+            CursorStore.record_pending_role_ids(service_slug, object_role_ids)
             self._log(
                 f"Rebuilding RBAC cache ({total_created} assignments created, {len(object_role_ids)} object roles)",
                 logging.INFO,
             )
             compute_team_member_roles()
             recompute_role_evaluations(ObjectRole.objects.filter(pk__in=object_role_ids))
-        except Exception:  # noqa: BLE001 — preserve the migration result while clearly reporting stale RBAC evaluations
+            CursorStore.clear_pending_role_ids(service_slug)
+        except Exception:  # noqa: BLE001 — fail the service while retaining pending rebuild work
             self._log(
                 f"RBAC cache rebuild failed; role evaluations may remain stale until a subsequent RBAC recomputation succeeds.\n{traceback.format_exc()}",
                 logging.ERROR,
             )
+            raise RuntimeError(f"RBAC cache rebuild failed for {service_slug}; pending rebuild work was retained for retry") from None

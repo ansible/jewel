@@ -218,6 +218,17 @@ def test_report_migration_summary_no_error_on_success():
     assert "Successful migrations: 1" in written_output
 
 
+def test_pending_rbac_rebuild_blocks_completion():
+    """Migration completion is blocked while any RBAC rebuild work remains."""
+    cmd = MigrateCommand()
+    cmd.stdout = Mock()
+    cmd.stderr = Mock()
+
+    with patch("aap_gateway_api.management.commands.migrate_service_data._CursorStore.has_pending_role_ids", return_value=True):
+        with pytest.raises(CommandError, match="RBAC cache rebuild is still pending"):
+            cmd._ensure_no_pending_rbac_rebuilds()
+
+
 @pytest.mark.django_db
 def test_add_arguments_registers_expected_args():
     """Test that add_arguments registers all expected CLI arguments."""
