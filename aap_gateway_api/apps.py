@@ -9,6 +9,14 @@ def _initialize_data(sender, **kwargs):
     create_preload_data(**kwargs)
 
 
+def _repair_imported_assignments(sender, **kwargs):
+    # Temporary upgrade repair. Remove once no supported installation can
+    # contain role assignments written by the pre-UUID importer.
+    from aap_gateway_api.signals.assignment_repairs import repair_imported_assignment_uuids
+
+    repair_imported_assignment_uuids(**kwargs)
+
+
 def _initialize_preferences(sender, **kwargs):
     from aap_gateway_api.utils.preferences import initialize_preferences
 
@@ -49,6 +57,8 @@ class MyAppConfig(AppConfig):
         signals.post_migrate.connect(_initialize_preferences, sender=self, weak=False)
         signals.post_migrate.connect(_initialize_data, sender=self, weak=False)
         signals.post_migrate.connect(_setup_service_broker, sender=self, weak=False)
+        # Register after preload: post_migrate receivers run in registration order.
+        signals.post_migrate.connect(_repair_imported_assignments, sender=self, weak=False)
         preference_updated.connect(_notify_on_preference_update)
 
         from dispatcherd.config import setup as dispatcherd_setup

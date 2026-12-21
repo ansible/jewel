@@ -7,17 +7,9 @@ from django.apps import apps as global_apps
 from django.conf import settings
 from flags.state import get_flags
 
+from aap_gateway_api.signals.migration_utils import get_rollback_migration
+
 logger = logging.getLogger('aap.gateway.signals.preloaded_data')
-
-
-def _is_rollback(plan, verbosity):
-    """Return True if any migration in the plan is being rolled back."""
-    for migration, rolled_back in plan:
-        if rolled_back:
-            if verbosity > 0:
-                logger.debug(f"We are rolling back migration {migration}, no need to create objects")
-            return True
-    return False
 
 
 def _run_preload_function(function, verbosity):
@@ -69,7 +61,10 @@ def create_preload_data(**kwargs) -> None:
         # If we are are being called via a flush instead of a migrate then we can just return
         return
 
-    if _is_rollback(kwargs['plan'], verbosity):
+    rollback_migration = get_rollback_migration(kwargs['plan'])
+    if rollback_migration is not None:
+        if verbosity > 0:
+            logger.debug(f"We are rolling back migration {rollback_migration}, no need to create objects")
         return
 
     if verbosity > 0:
