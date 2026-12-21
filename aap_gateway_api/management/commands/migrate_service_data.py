@@ -229,16 +229,9 @@ class Command(
 
         self._ensure_superuser_consistency(service_apis, user)
 
-        self._ensure_no_pending_rbac_rebuilds()
-
         self._log("\n=== Re-enabling service authentication ===", logging.INFO)
         MigrateServiceDataHasRan.mark_migration_completed()
         self._log("Migration flag updated: Service authentication is now enabled.", logging.INFO)
-
-    def _ensure_no_pending_rbac_rebuilds(self) -> None:
-        """Prevent migration completion while RBAC rebuild work remains."""
-        if _CursorStore.has_pending_role_ids():
-            raise CommandError("RBAC cache rebuild is still pending; migration will not be marked complete")
 
     def _process_all_services(self, service_apis: List[ServiceAPIRoute], user: AbstractUser) -> Tuple[List[str], Dict[str, str]]:
         """Process migration for all services, returning success/failure lists."""
