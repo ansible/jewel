@@ -118,7 +118,10 @@ class WorkloadIdentityTokensView(AnsibleBaseView):
             base_ttl,
             jwt_ttl_seconds,
         )
-        jwt_issuance_timestamp = datetime.now(tz=UTC).timestamp()
+        # Truncate to whole seconds: RFC 7519 permits fractional NumericDate values, but some
+        # OIDC consumers (e.g. Google Cloud STS) reject them, and truncation keeps iat at or
+        # before the real issue time.
+        jwt_issuance_timestamp = int(datetime.now(tz=UTC).timestamp())
         # WIT issues a JWT with exp claim set to current time plus the configured TTL preference
         # WIT sets other standard claims https://datatracker.ietf.org/doc/html/rfc7519#section-4.1 to reasonable values
         # WIT issues a JWT with the iss claim matching the OIDC Discovery configuration in AAP-43413

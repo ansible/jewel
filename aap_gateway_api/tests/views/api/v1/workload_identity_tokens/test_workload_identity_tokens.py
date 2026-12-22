@@ -182,6 +182,23 @@ class TestWorkloadIdentityTokensJWTGeneration:
         expected_ttl = get_jwt_ttl_with_skew(get_preference_value("workload_identity", "jwt_default_ttl_seconds"))
         assert decoded["exp"] == decoded["iat"] + expected_ttl
 
+    def test_jwt_iat_and_exp_are_integer_timestamps(self, controller_service_client, wit_url, valid_payload, ensure_jwt_keys):
+        """JWT iat and exp claims are whole seconds, not fractional NumericDate values."""
+        response = controller_service_client.post(wit_url, valid_payload, format="json")
+        assert response.status_code == status.HTTP_200_OK
+
+        decoded = jwt.decode(response.data["jwt"], options={"verify_signature": False})
+
+        # RFC 7519 permits non-integer NumericDate values, but some OIDC token exchangers
+        # (e.g. Google Cloud STS) reject them, so iat and exp must be whole seconds.
+        assert isinstance(decoded["iat"], int)
+        assert isinstance(decoded["exp"], int)
+
+        # Truncated timestamps must not change the token lifetime: exp is still iat plus
+        # the configured TTL with clock skew.
+        expected_ttl = get_jwt_ttl_with_skew(get_preference_value("workload_identity", "jwt_default_ttl_seconds"))
+        assert decoded["exp"] - decoded["iat"] == expected_ttl
+
     def test_jwt_can_be_verified_with_public_key(self, controller_service_client, wit_url, valid_payload, ensure_jwt_keys):
         """JWT can be decoded and verified using the gateway public key."""
         response = controller_service_client.post(wit_url, valid_payload, format="json")
