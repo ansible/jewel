@@ -2,6 +2,7 @@
 name: DVCS (Find Jira Key)
 on:
   pull_request:
+    types: [opened, reopened, synchronize, edited]
 jobs:
   dvcs_pr_checker:
     permissions:
@@ -10,6 +11,6 @@ jobs:
     runs-on: ubuntu-latest
     name: Check the PR for DVCS integration
     steps:
-      - uses: ansible/dvcs-action@b213b07695078ef60390f9b2b2df3d18be8d5c91 # AAP-95746
+      - uses: ansible/actions/dvcs@f2ad952d0a32388bd7aa1c8ea060a4f8346b2817
         with:
           allow_no_jira: true
