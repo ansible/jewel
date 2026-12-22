@@ -1,0 +1,8 @@
+---
+title: Workload token signing key identification
+type:
+  - fixed
+breaking: false
+summary: >-
+  Added the signing key ID to workload tokens so verifiers can
+  select the matching published key.
